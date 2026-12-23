@@ -39,7 +39,9 @@ jobs:
       - name: 라이브러리 설치
         run: python -m pip install -r requirements.txt
       - name: 취약 라이브러리 점검(pip-audit)  # requirements.txt 의 고정 버전에 알려진 취약점이 있으면 실패
-        run: python -m pip install pip-audit==2.9.0 && python -m pip_audit -r requirements.txt
+        # 임시 예외 1건: pillow ImageMath 취약점(fpdf2 가 함께 설치). 우리 코드·라이브러리가 ImageMath 를 쓰지 않고, 고친 버전이 아직 없다
+        # pillow 13.1.0(2027-01-02 예정)이 나오면 --ignore-vuln 과 이 주석을 지운다
+        run: python -m pip install pip-audit==2.9.0 && python -m pip_audit -r requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: 린트(ruff)
         run: python -m ruff check .          # 규칙 위반이 있으면 여기서 실패
       - name: 테스트(pytest)
