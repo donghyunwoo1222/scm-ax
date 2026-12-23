@@ -44,6 +44,8 @@ def validate_production_settings(cfg) -> list[str]:
             problems.append("LLM_ENABLED=true, LLM_PROVIDER=openai 인데 OPENAI_MODEL 이 비어 있습니다 (모델 이름은 기본값이 없습니다).")
         if cfg.openai_price_input_usd_per_mtok <= 0 or cfg.openai_price_output_usd_per_mtok <= 0:
             problems.append("LLM_PROVIDER=openai 인데 OPENAI_PRICE_INPUT/OUTPUT_USD_PER_MTOK 가 비어 있어 월 예산을 셀 수 없습니다.")
+    if cfg.signup_enabled and not cfg.signup_rate_limit_enabled:  # 횟수 제한 없이 가입을 열면 회사·인증 메일을 무제한으로 만들 수 있다
+        problems.append("SIGNUP_ENABLED=true 인데 SIGNUP_RATE_LIMIT_ENABLED 가 꺼져 있습니다. 가입 횟수 제한을 함께 켜세요.")
     if DEV_DB_PASSWORD in cfg.database_url:
         problems.append("DATABASE_URL 에 개발용 기본 비밀번호가 들어 있습니다. 운영용 비밀번호로 바꾸세요.")
     return problems
@@ -54,6 +56,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore", hide_input_in_errors=True)
 
     app_env: Literal["development", "production"] = "development"  # APP_ENV: production 이면 시작할 때 운영 필수값을 점검하고 어기면 시작 거부. 다른 값도 거부
+    signup_enabled: bool = False  # SIGNUP_ENABLED: 공개 회사 가입 스위치(#171). 켜도 관리자 인증코드와 메일 설정이 없으면 가입은 닫혀 있다. 실제 메일 수신을 확인한 뒤 켠다
     signup_rate_limit_enabled: bool = False  # 로컬 기본 꺼짐. 배포 설정에서 활성화한다.
     signup_rate_limit_window_seconds: int = Field(3600, ge=1, le=2147483647)
     signup_rate_limit_max_attempts: int = Field(5, ge=1, le=2147483647)

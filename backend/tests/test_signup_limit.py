@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.auth.signup_limit import check_signup, client_ip
 from app.config import Settings, settings
 from app.errors import AppError
-from tests.test_auth import SIGNUP
+from tests.test_auth import SIGNUP, open_signup  # noqa: F401  가입 열어 두기 (autouse)
 
 
 def request_with(*values):
