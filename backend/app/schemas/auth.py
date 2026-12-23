@@ -1,14 +1,18 @@
 """회사 가입·로그인·내 정보의 요청·응답 모양."""
 
-from typing import Annotated  # 타입에 검사를 덧붙이는 도구
+import re  # 이메일 모양 검사
+from typing import Annotated, Literal  # 타입에 검사를 덧붙이는 도구, 허용값을 정해 두는 타입
 
 from pydantic import AfterValidator, BaseModel, Field  # 검사 도구, 모양 정의
+
+# 주소 하나만 허용한다: 쉼표·공백·꺾쇠가 섞이면 메일 하나가 여러 사람에게 가서 인증코드를 엉뚱한 사람이 받을 수 있다 (#171)
+EMAIL_SHAPE = re.compile(r"[a-z0-9.!#$%&'*+/^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)*")
 
 
 def normalize_email(value: str) -> str:
     """앞뒤 공백 제거 + 소문자. Admin@A.com 과 admin@a.com 을 같은 이메일로 본다."""
     value = value.strip().lower()  # 정리
-    if "@" not in value:  # 최소한의 형식 검사 (정식 검사 라이브러리는 넣지 않았다)
+    if not EMAIL_SHAPE.fullmatch(value):  # 형식 검사 (정식 검사 라이브러리는 넣지 않았다)
         raise ValueError("이메일 형식이 아닙니다.")
     return value
 
@@ -22,6 +26,7 @@ class CompanySignup(BaseModel):
     admin_name: Text  # 첫 관리자 이름
     email: Email  # 첫 관리자 로그인 이메일
     password: str  # 비밀번호 (길이 규칙은 auth/security.validate_password 한 곳에서 검사)
+    terms_agreed: Literal[True]  # 가입 안내 동의(#171). true 가 아니면 422. 가입에 필수라 동의 시각 = 회사 생성 시각
 
 
 class LoginRequest(BaseModel):
