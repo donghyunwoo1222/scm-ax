@@ -4,7 +4,7 @@
 이력·발주는 표에 직접 넣는다(조회와 판정만 시험). 이력 헬퍼는 추천 조회 테스트(#39)와 같은 것을 쓴다.
 """
 
-from datetime import date  # 순수 함수 테스트의 고정 날짜
+from datetime import date, timedelta  # 순수 함수 테스트의 고정 날짜, 날짜 더하기
 
 from sqlalchemy import event  # 쿼리 횟수 세기
 
@@ -17,6 +17,7 @@ from app.services.recommend import (  # 순수 함수 (#38, #76)
 from tests.helpers import login_as  # 공통 로그인
 from tests.test_recommendations import (  # 품목·이력·발주 넣기 (같은 헬퍼)
     OLD,
+    TODAY,
     add_move,
     add_po,
     add_product,
@@ -117,9 +118,11 @@ def test_excluded_products_unknown_with_reason(client, world, session):
     add_product(session, world, "EMPTY")  # 이력 없음
     session.commit()
     r = rows(client)
-    assert r["NEW"]["status"] == "UNKNOWN" and r["NEW"]["status_reason"] == {"code": "INSUFFICIENT_DATA", "message": "데이터 부족"}
+    assert r["NEW"]["status"] == "UNKNOWN" and r["NEW"]["status_reason"] == {
+        "code": "INSUFFICIENT_DATA", "message": "데이터 부족", "ready_date": (TODAY + timedelta(days=4)).isoformat()}  # 10일 전 + 14일 (#464)
     assert r["NOSALE"]["status_reason"]["code"] == "NO_SALES_30D"
     assert r["OFF"]["status_reason"]["code"] == "MISSING_INFO"
+    assert all(r[sku]["status_reason"]["ready_date"] is None for sku in ("NOSALE", "OFF", "EMPTY"))  # 기다린다고 풀리지 않는 품목은 날짜 없음
     assert r["EMPTY"]["status"] == "UNKNOWN" and r["EMPTY"]["current_stock"] == 0
 
 

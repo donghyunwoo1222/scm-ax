@@ -13,6 +13,7 @@ import { ErrorText } from "../../lib/list"; // 서버 오류 문장
 import { Options, skuWithOptions } from "../../lib/options"; // 품목 옵션 요약
 import { boxLimit, MAX_ORDER_QUANTITY, PO_LABELS, PoItem, PurchaseOrder, quantityLabel, unitConversion } from "../../lib/po"; // 발주서와 발주단위 환산 표시
 import { StatusBadge } from "../../lib/status-badge"; // 색 + 글자 + 아이콘 상태 배지
+import { readyText, reasonText, type StatusReason } from "../../lib/stock-text"; // 계산 가능 날짜 문장 (재고 현황·대시보드와 같다, #464)
 import { S } from "../../lib/styles"; // 화면 공통 스타일
 import styles from "./page.module.css"; // 추천 화면 근거 버튼 스타일
 
@@ -34,8 +35,8 @@ type Item = {
   pending_quantity: number; pending_covers: boolean; // 작성 중 + 승인됨 수량, 그걸 더하면 재주문점을 넘는지 (hints=true)
 };
 type Approved = { quantity: number; po_count: number; purchase_order_id: number; po_number: string }; // 승인됨 발주서 합계와 대표 발주서
-type Excluded = Options & {
-  product_id: number; product_sku: string; product_name: string; message: string; // 서버가 제외 사유 문장까지 내려준다
+type Excluded = Options & StatusReason & { // 제외 코드·사유 문장·계산 가능한 첫 날은 서버가 내려준다
+  product_id: number; product_sku: string; product_name: string; // 품목
   current_stock: number; unit: string; stockout_suspected: boolean; approved: Approved | null; // 품절 의심 표시 (#255)
 };
 type Draft = { id: number; po_number: string } & Pick<PoItem, "quantity" | "box_quantity" | "unit" | "order_unit" | "units_per_box">;
@@ -175,6 +176,8 @@ function Recommendations({ productId, sort }: { productId: number | null; sort: 
   if (!items) return <section><h1>발주 추천</h1><p>불러오는 중…</p></section>; // 불러오기 전
 
   const allInDraft = items.length > 0 && items.every((i) => drafts[i.product_id]); // 작업 가능한 품목이 하나도 없는지 확인한다
+  const waiting = excluded.filter((e) => e.code === "INSUFFICIENT_DATA"); // 아직 계산할 수 없는 품목 (#464)
+  const firstReady = waiting.flatMap((e) => e.ready_date ?? []).sort()[0] ?? null; // 그중 가장 빠른 계산 가능 날짜 (YYYY-MM-DD 는 글자 순서가 날짜 순서)
   const stockouts = excluded.filter((e) => e.stockout_suspected).length; // 품절 의심 품목 수 (#255)
   const excludedRows = [...excluded].sort((a, b) => Number(b.stockout_suspected) - Number(a.stockout_suspected)); // 품절 의심을 먼저, 나머지는 서버 순서 그대로
 
@@ -199,7 +202,13 @@ function Recommendations({ productId, sort }: { productId: number | null; sort: 
         </form>
       )}
 
-      {items.length === 0 ? <p style={S.empty}>{productId === null ? "지금 발주가 필요한 품목이 없습니다." : "선택한 품목은 현재 발주 추천 대상이 아닙니다."}</p> : (
+      {items.length === 0 && waiting.length > 0 ? ( // "필요 없음"으로 읽히지 않게 아직 계산하지 못한 품목 수를 함께 보인다
+        <div style={S.empty}>
+          <p><strong>발주가 필요한 품목 0개 · 아직 계산할 수 없는 품목 {waiting.length.toLocaleString("ko-KR")}개</strong></p>
+          <p>첫 입출고 후 14일이 지나야 계산해요. {readyText(firstReady, waiting.length)}.</p>
+          <p>14일 이상 지난 판매 기록이 있으면 <Link href="/sales-import">판매 가져오기</Link>로 넣어 더 일찍 볼 수 있어요. 가져온 수량만큼 현재고가 줄어요.</p>
+        </div>
+      ) : items.length === 0 ? <p style={S.empty}>{productId === null ? "지금 발주가 필요한 품목이 없습니다." : "선택한 품목은 현재 발주 추천 대상이 아닙니다."}</p> : (
         <div className="table-box" data-tour="reco-list">
           {/* 좁은 화면에서는 이 상자 안에서만 가로로 스크롤한다 */}
           {/* 휴대폰에서는 CSS 가 같은 표를 카드로 바꾼다. 표 의미가 사라지지 않게 role 을 직접 달아 둔다 */}
@@ -342,7 +351,7 @@ function Recommendations({ productId, sort }: { productId: number | null; sort: 
                 <td role="cell" className={styles.itemCell}>{e.product_name}<span style={S.sub}>{skuWithOptions(e.product_sku, e)}</span></td>
                 <td role="cell" className={styles.statusCell} style={S.nowrap}>{e.stockout_suspected ? <StatusBadge kind="danger">품절 의심</StatusBadge> : <StatusBadge kind="unknown">판단 불가</StatusBadge>}</td>
                 <td role="cell" className={styles.reasonCell} data-label="제외 사유">
-                  {e.message}{/* 제외 사유는 서버 문장을 그대로 보여 준다 */}
+                  {reasonText(e)}{/* 서버 문장 그대로, 데이터 부족이면 계산 가능 날짜를 덧붙인다 */}
                   {e.stockout_suspected && <span style={S.sub}>
                     현재 {quantityLabel(e.current_stock, e.unit)}. 품절이라 판매가 멈췄을 수 있습니다. 판매 기록이 없어 추천 수량은 없으니 <Link href="/purchase-orders/new">발주서 작성</Link>에서 수량을 정하세요.
                   </span>}

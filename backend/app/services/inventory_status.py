@@ -27,7 +27,7 @@ from app.services.tenant import get_owned  # 경로 id 로 우리 회사 품목 
 
 def status_of(result) -> tuple:
     """계산 결과 하나 → (상태, 판단 불가 이유, 재주문점). 이유는 추천 화면과 같은 코드·문장이다."""
-    reason = {"code": result.code, "message": result.message} if isinstance(result, Excluded) else None  # 판단 불가면 이유
+    reason = {"code": result.code, "message": result.message, "ready_date": result.ready_date} if isinstance(result, Excluded) else None  # 판단 불가면 이유와 계산 가능한 첫 날
     return stock_status(result), reason, None if isinstance(result, Excluded) else float(result.reorder_point)
 
 

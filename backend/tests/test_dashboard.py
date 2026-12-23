@@ -292,3 +292,29 @@ def test_todo_counts_match_list_screens(client, world, session):
 def test_todo_empty_hides_zero_lines(client, world):
     """할 일이 없으면 빈 목록."""
     assert get_todo(client, "admin@a.test") == []
+
+
+def test_todo_pending_when_only_waiting(client, world, session):
+    """데이터 부족만 있으면 경고 대신 준비 중 안내(#464): 건수는 판단 불가 전체, 날짜는 가장 빠른 품목. 예) 오늘·3일 전 첫 입고 → 11일 뒤."""
+    for sku, day in (("NEW0", 0), ("NEW3", 3)):
+        add_move(session, world, "a", add_product(session, world, "a", sku), "RECEIPT", "IN", 100, day)
+    add_product(session, world, "a", "EMPTY")  # 이력 없는 품목이 섞여도 안내를 유지한다
+    session.commit()
+    assert get_todo(client, "staff@a.test") == [{
+        "type": "recommendation_pending", "count": 3, "href": "/recommendations", "ready_date": (TODAY + timedelta(days=11)).isoformat()}]
+
+
+def test_todo_unknown_when_other_reason_mixed(client, world, session):
+    """데이터 부족에 판매 없음·공급업체 비활성이 섞이면 지금처럼 확인을 요청한다(건수도 재고 현황 필터와 같은 전체)."""
+    add_move(session, world, "a", add_product(session, world, "a", "NEW"), "RECEIPT", "IN", 100, 0)
+    idle = add_product(session, world, "a", "IDLE")
+    add_move(session, world, "a", idle, "RECEIPT", "IN", 100, 20)  # 20일 전 입고, 판매 0 → NO_SALES_30D
+    session.commit()
+    expected = [{"type": "unknown_stock", "count": 2, "href": "/inventory?status=UNKNOWN"}]
+    assert get_todo(client, "staff@a.test") == expected
+    off = Supplier(company_id=idle.company_id, name="꺼진업체", lead_time_days=5, is_active=False)
+    session.add(off)
+    session.flush()
+    idle.default_supplier_id = off.id  # MISSING_INFO 로 바뀌어도 같다
+    session.commit()
+    assert get_todo(client, "staff@a.test") == expected

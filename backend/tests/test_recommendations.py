@@ -164,8 +164,8 @@ def test_s5_no_sales_excluded(client, world, session):
     session.commit()
     assert get(client)["excluded"] == [{"product_id": p.id, "product_sku": "S5", "product_name": "S5 이름",
                                         "color": None, "size": None, "spec": None, "group_code": None,
-                                        "code": "NO_SALES_30D", "message": "최근 30일 판매 없음",
-                                        "current_stock": 50, "unit": "개", "stockout_suspected": False, "approved": None}]  # #251·#255 칸 추가
+                                        "code": "NO_SALES_30D", "message": "최근 30일 판매 없음", "ready_date": None,
+                                        "current_stock": 50, "unit": "개", "stockout_suspected": False, "approved": None}]  # #251·#255·#464 칸 추가
 
 
 def test_s6_insufficient_data_excluded(client, world, session):
@@ -178,6 +178,8 @@ def test_s6_insufficient_data_excluded(client, world, session):
     d = get(client)
     assert excluded(d, "S6")["code"] == "INSUFFICIENT_DATA" and excluded(d, "S6")["message"] == "데이터 부족"
     assert excluded(d, "EMPTY")["code"] == "INSUFFICIENT_DATA"
+    assert excluded(d, "S6")["ready_date"] == (TODAY + timedelta(days=1)).isoformat()  # 13일 전 + 14일 = 내일 (#464)
+    assert excluded(d, "EMPTY")["ready_date"] is None  # 이력이 없으면 날짜도 없다
 
 
 def test_s7_inactive_supplier_missing_info(client, world, session):
