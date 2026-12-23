@@ -22,17 +22,17 @@ import { replaceQuery } from "../../lib/url-query"; // 정렬을 주소에 담�
 type SupplierOption = { id: number; name: string; lead_time_days: number; is_active: boolean }; // 활성·비활성 공급업체 선택지
 
 // 폼 입력값 (모두 글자로 다루고 보낼 때 바꾼다)
-const EMPTY = { sku: "", name: "", unit: "", color: "", size: "", spec: "", group_code: "", unit_cost: "", safety_stock: "0", default_supplier_id: "", units_per_box: "", box_unit_cost: "", order_unit: "", min_order_units: "" };
+const EMPTY = { sku: "", name: "", unit: "", color: "", size: "", spec: "", group_code: "", unit_cost: "", safety_stock: "0", default_supplier_id: "", boxed: false, units_per_box: "", box_unit_cost: "", order_unit: "", min_order_units: "" }; // boxed: "박스 단위로 사나요?"의 답 (서버에는 보내지 않는다)
 type Form = typeof EMPTY;
 
 // 오류 details 의 칸 이름 → 화면 이름
-const LABELS = { sku: "SKU", name: "품목명", unit: "재고 단위", color: "색상", size: "사이즈", spec: "규격", group_code: "그룹 코드", unit_cost: "재고 단위 단가", safety_stock: "안전재고", default_supplier_id: "기본 공급업체", units_per_box: "환산계수", box_unit_cost: "발주단위 단가", order_unit: "발주단위", min_order_units: "최소 주문량" };
+const LABELS = { sku: "SKU", name: "품목명", unit: "재고 단위", color: "색상", size: "사이즈", spec: "규격", group_code: "그룹 코드", unit_cost: "재고 단위 단가", safety_stock: "안전재고", default_supplier_id: "기본 공급업체", units_per_box: "한 박스에 몇 개", box_unit_cost: "한 박스 가격", order_unit: "발주단위 이름", min_order_units: "최소 주문량" };
 
 // 폼 값 → 서버로 보낼 본문 (숫자 칸은 숫자로, 비우면 null → 서버가 422. 0 이상 정수 검사는 서버가 한다)
 function toBody(form: Form) {
   const num = (v: string) => (v === "" ? null : Number(v)); // "5000" → 5000
   return {
-    sku: form.sku, // 공백 제거·대문자는 서버가 한다 (ts-bk-m → TS-BK-M)
+    sku: form.sku, // 공백 제거·대문자는 서버가 한다 (ts-bk-m → TS-BK-M). 새 등록에서 비우면 서버가 P-0001 처럼 만든다
     name: form.name,
     unit: form.unit,
     color: form.color, // 공백 제거·빈 글자 → null 은 서버가 한다
@@ -42,9 +42,9 @@ function toBody(form: Form) {
     unit_cost: num(form.unit_cost),
     safety_stock: num(form.safety_stock),
     default_supplier_id: num(form.default_supplier_id),
-    units_per_box: num(form.units_per_box),
-    box_unit_cost: num(form.box_unit_cost),
-    order_unit: form.units_per_box === "" ? null : form.order_unit.trim() || null, // 발주단위 설정이 없으면 보내지 않는다(서버 422). 비우면 서버가 "박스"
+    units_per_box: form.boxed ? num(form.units_per_box) : null, // "아니요"면 박스 설정 3칸을 모두 비운다 (서버는 함께 있거나 함께 없어야 받는다)
+    box_unit_cost: form.boxed ? num(form.box_unit_cost) : null,
+    order_unit: form.boxed ? form.order_unit.trim() || null : null, // 이름을 비우면 서버가 "박스"
     min_order_units: num(form.min_order_units), // 비우면 null = 제한 없음
   };
 }
@@ -77,8 +77,7 @@ function ProductsPage() {
   const [form, setForm] = useState<Form>(EMPTY); // 폼 입력값
   const [editing, setEditing] = useState<Product | null>(null); // 수정 중인 품목 (null 이면 새 등록)
   const registration = useRef<HTMLDetailsElement>(null); // 목록에서 수정할 때 같은 폼을 연다.
-  const [created, setCreated] = useState(false); // 첫 입고로 바로 이어갈 수 있게 한다.
-  const [boxOpen, setBoxOpen] = useState(false); // 모바일에서 "박스 발주 설정"을 펼쳤는지 (데스크톱은 항상 보인다)
+  const [createdSku, setCreatedSku] = useState(""); // 방금 등록한 SKU. 첫 입고로 이어가는 안내에 보인다 (자동으로 만든 코드를 알 수 있게)
   const [error, setError] = useState<unknown>(null); // 저장·버튼 오류
   const [detailId, setDetailId] = useState<number | null>(null); // 상세 모달로 연 품목 번호 (객체 대신 번호만: 목록이 새로고침되면 새 값을 보인다)
   const detail = list.rows.find((p) => p.id === detailId); // 지금 목록에서 찾는다. 쪽 이동·검색으로 사라지면 undefined 라 모달이 닫힌다
@@ -98,11 +97,18 @@ function ProductsPage() {
     setForm({ ...form, [field]: value }); // 한 칸만 바꾼다
   }
 
+  // 박스 답을 바꾸면 최소 주문량을 비운다. 예) "20개부터"가 그대로 "20박스부터"가 되면 100개들이는 2,000개가 된다
+  function chooseBoxed(boxed: boolean) {
+    const original = editing !== null && boxed === (editing.units_per_box != null); // 수정 중에 저장된 답으로 되돌렸는지
+    setForm({ ...form, boxed, min_order_units: original ? String(editing.min_order_units ?? "") : "" }); // 되돌렸으면 저장된 최소 주문량도 되살린다(모르는 새 지워지지 않게)
+  }
+
   function formOf(p: Product): Form {
     return {
       sku: p.sku, name: p.name, unit: p.unit, unit_cost: String(p.unit_cost),
       color: p.color ?? "", size: p.size ?? "", spec: p.spec ?? "", group_code: p.group_code ?? "", // 옵션이 없으면 빈 칸
       safety_stock: String(p.safety_stock), default_supplier_id: String(p.default_supplier.id),
+      boxed: p.units_per_box != null, // 박스 설정이 있는 품목은 "예"로 연다
       units_per_box: p.units_per_box == null ? "" : String(p.units_per_box),
       box_unit_cost: p.box_unit_cost == null ? "" : String(p.box_unit_cost),
       order_unit: p.units_per_box == null ? "" : p.order_unit, // 설정이 없으면 서버가 재고 단위를 주므로 빈 칸으로
@@ -142,12 +148,13 @@ function ProductsPage() {
   async function save(event: FormEvent) {
     event.preventDefault(); // 새로고침 막기
     try {
-      if (editing === null) await api("/products", { method: "POST", body: toBody(form) }); // 등록
+      let sku = ""; // 새로 등록한 SKU (수정이면 빈 글자)
+      if (editing === null) sku = (await api<Product>("/products", { method: "POST", body: toBody(form) })).sku; // 등록
       else {
         const body = changedFields(toBody(form), toBody(formOf(editing))); // 바뀐 칸만
         await api(`/products/${editing.id}`, { method: "PATCH", body }); // 수정
       }
-      setCreated(editing === null);
+      setCreatedSku(sku);
       if (editing !== null) toast("품목을 수정했어요"); // 등록은 아래 링크 문구가 알린다
       reset(); // 성공하면 폼 비우기
       if (registration.current) registration.current.open = false;
@@ -176,10 +183,17 @@ function ProductsPage() {
   const activeSuppliers = suppliers.filter((s) => s.is_active); // 등록·수정 폼에서 새로 고를 수 있는 업체만 남긴다
   const currentMissing = editing && !activeSuppliers.some((s) => s.id === editing.default_supplier.id) ? editing.default_supplier : null; // 기존 연결은 수정 폼에 보여준다
 
-  const boxShown = boxOpen || form.units_per_box !== "" || form.box_unit_cost !== "" || form.order_unit !== "" || form.min_order_units !== ""; // 값이 하나라도 있으면 펼친다
-  const factor = Number(form.units_per_box); // 미리보기용 환산계수
+  const factor = Number(form.units_per_box); // 미리보기용 한 박스 수량
   const moq = Number(form.min_order_units); // 미리보기용 최소 주문량
-  const boxed = Number.isInteger(factor) && factor >= 1; // 발주단위 설정이 있으면 발주단위, 없으면 재고 단위로 센다
+  const boxName = form.order_unit.trim() || "박스"; // 라벨에 쓸 발주단위 이름. 예) PACK → "한 PACK에 몇 개"
+  const unitName = form.unit.trim() || "개"; // 라벨에 쓸 재고 단위. 예) 병 → "한 박스에 몇 병"
+  const boxPreview = form.boxed && Number.isInteger(factor) && factor >= 1 ? unitConversion(1, boxName, factor, unitName, "=") : null; // 예: "1BOX = 100EA"
+  const moqPreview = Number.isInteger(moq) && moq >= 1 && (!form.boxed || boxPreview) ? `최소 ${unitConversion(moq, form.boxed ? boxName : unitName, form.boxed ? factor : 1, unitName, "=")}` : null; // 예: "최소 5BOX = 500EA", 낱개로 사면 "최소 20EA"
+  const previews = [boxPreview, moqPreview].filter(Boolean); // 입력한 것만 " · " 로 이어 보인다
+  const moqCleared = editing?.min_order_units != null && form.min_order_units === "" && form.boxed !== (editing.units_per_box != null); // 박스 답을 바꿔 원래 있던 값이 비었는지
+  const emptyText = list.q || supplierId ? "조건에 맞는 품목이 없습니다." // 검색어나 공급업체 필터를 쓴 결과가 0개
+    : list.includeInactive ? "아직 등록한 품목이 없습니다."
+    : "아직 등록한 품목이 없습니다. 비활성 품목은 \"비활성 포함\"을 켜면 보입니다."; // 비활성만 있는 회사도 있어 보는 법을 함께 알린다
   return (
     <section>
       <div style={S.detailHeader}>
@@ -188,13 +202,13 @@ function ProductsPage() {
           note="내보낸 품목 파일은 가져오기 화면에 다시 올릴 수 있어요. 가져오기는 한 번에 5,000행까지예요" />
       </div>
 
-      {created && <p role="status" style={S.ok}>품목을 등록했습니다. <Link href="/receipts#direct-receipt">입고 등록으로 이동</Link></p>}
+      {createdSku && <p role="status" style={S.ok}>품목을 등록했습니다. (SKU {createdSku}) <Link href="/receipts#direct-receipt">입고 등록으로 이동</Link></p>}
       <details ref={registration} className="smooth-details" style={S.sectionCard}>
       <summary>{editing ? `${editing.name} 수정` : "품목 등록"}</summary>
       {!editing && activeSuppliers.length === 0 && <p>기본 공급업체가 필요합니다. <Link href="/suppliers">공급업체 등록</Link></p>}
-      <form className="form-compact field-form" data-box-open={boxShown} onSubmit={(e) => { e.preventDefault(); run(() => save(e)); }} style={S.formGrid}>
-        {/* 등록·수정 폼. 모바일에서는 짧은 항목을 두 칸씩 묶고 박스 설정은 접는다(값이 하나라도 있으면 펼친다) */}
-        <Field label="SKU*" className="field-half fld-sku"><input value={form.sku} onChange={(e) => set("sku", e.target.value)} /></Field>
+      <form className="form-compact field-form" onSubmit={(e) => { e.preventDefault(); run(() => save(e)); }} style={S.formGrid}>
+        {/* 등록·수정 폼. 모바일에서는 짧은 항목을 두 칸씩 묶고, 설명이 든 긴 라벨은 잘리지 않게 한 줄을 다 쓴다 */}
+        <Field label={editing ? "SKU (품목 코드)*" : "SKU (품목 코드, 비우면 자동)"} className="fld-sku"><input value={form.sku} onChange={(e) => set("sku", e.target.value)} /></Field>
         <Field label="품목명*" className="fld-name"><input value={form.name} onChange={(e) => set("name", e.target.value)} /></Field>
         <Field label="색상" className="field-half fld-opt"><input value={form.color} onChange={(e) => set("color", e.target.value)} maxLength={50} placeholder="검정" /></Field>
         <Field label="사이즈" className="field-half fld-opt"><input value={form.size} onChange={(e) => set("size", e.target.value)} maxLength={50} placeholder="M" /></Field>
@@ -203,33 +217,37 @@ function ProductsPage() {
         {/* 옵션 4칸은 모두 선택. 같은 상품의 색·사이즈·규격마다 SKU 를 따로 만들고 그룹 코드로 묶는다 */}
         <Field label="재고 단위*" className="field-half fld-unit"><input value={form.unit} onChange={(e) => set("unit", e.target.value)} placeholder="개, 병" /></Field>
         <Field label="재고 단위 단가(원)*" short="단가(원)*" className="field-half fld-cost"><input type="number" inputMode="numeric" value={form.unit_cost} onChange={(e) => set("unit_cost", e.target.value)} /></Field>
-        <Field label="안전재고" className="field-half fld-safety"><input type="number" inputMode="numeric" value={form.safety_stock} onChange={(e) => set("safety_stock", e.target.value)} /></Field>
+        <Field label="안전재고 (여유로 남겨 둘 수량, 모르면 0)" className="fld-safety"><input type="number" inputMode="numeric" value={form.safety_stock} onChange={(e) => set("safety_stock", e.target.value)} /></Field>
         <Field label="기본 공급업체*" className="fld-supplier"><select value={form.default_supplier_id} onChange={(e) => set("default_supplier_id", e.target.value)} style={S.block}>
             <option value="">선택하세요</option>
             {currentMissing && <option value={currentMissing.id}>{currentMissing.name} (비활성, 현재 값)</option>}
             {activeSuppliers.map((s) => ( // 새 연결은 활성 공급업체만 가능하다
               <option key={s.id} value={s.id}>
-                {s.name} (리드타임 {s.lead_time_days}일)
+                {s.name} (입고 소요일 {s.lead_time_days}일)
               </option>
             ))}
           </select></Field>
-        <button type="button" className="box-toggle" aria-expanded={boxShown}
-          onClick={() => setBoxOpen(!boxOpen)}>발주단위 설정 (선택)<span aria-hidden="true">{boxShown ? "접기" : "펼치기"}</span></button>
-        {/* 모바일 전용 접기 버튼: 데스크톱에서는 CSS 로 숨긴다 */}
-        <Field label="발주단위" className="field-half box-field"><input value={form.order_unit} onChange={(e) => set("order_unit", e.target.value)} maxLength={20} placeholder="박스, BOX, PACK"
-            aria-describedby="product-box-hint" /></Field>
-        <Field label="환산계수 (1발주단위당 재고 수량)" short="환산계수" className="field-half box-field"><input type="number" inputMode="numeric" min={1} max={1_000_000} step={1} required={form.box_unit_cost !== ""}
+        {/* 박스로 사는지 먼저 묻고, "예"일 때만 박스 칸을 보인다 (#467) */}
+        <fieldset className="box-question">
+          <legend>박스 단위로 사나요?</legend>
+          {([[false, "아니요, 낱개로 사요"], [true, "예"]] as const).map(([value, text]) => (
+            <label key={text}><input type="radio" name="boxed" checked={form.boxed === value} onChange={() => chooseBoxed(value)} /> {text}</label>
+          ))}
+        </fieldset>
+        {form.boxed && <>
+          <Field label="발주단위 이름 (비우면 박스)" className="box-field"><input value={form.order_unit} onChange={(e) => set("order_unit", e.target.value)} maxLength={20} placeholder="박스, BOX, PACK" /></Field>
+          <Field label={`한 ${boxName}에 몇 ${unitName}*`} className="field-half box-field"><input type="number" inputMode="numeric" min={1} max={1_000_000} step={1} required
             value={form.units_per_box} onChange={(e) => set("units_per_box", e.target.value)} aria-describedby="product-box-hint" /></Field>
-        <Field label="발주단위 단가(원)" short="발주단위 단가(원)" className="field-half box-field"><input type="number" inputMode="numeric" min={0} max={100_000_000} step={1} required={form.units_per_box !== ""}
-            value={form.box_unit_cost} onChange={(e) => set("box_unit_cost", e.target.value)} aria-describedby="product-box-hint" /></Field>
-        <Field label={`최소 주문량 (${boxed ? "발주단위" : "재고 단위"} 수)`} short="최소 주문량" className="field-half box-field"><input type="number" inputMode="numeric" min={1} max={1_000_000} step={1}
-            value={form.min_order_units} onChange={(e) => set("min_order_units", e.target.value)} placeholder="비우면 제한 없음" aria-describedby="product-box-hint" /></Field>
+          <Field label={`한 ${boxName} 가격(원)*`} className="field-half box-field"><input type="number" inputMode="numeric" min={0} max={100_000_000} step={1} required
+            value={form.box_unit_cost} onChange={(e) => set("box_unit_cost", e.target.value)} /></Field>
+        </>}
+        {/* 최소 주문량은 낱개로 사는 품목에도 있을 수 있어 늘 보인다. 세는 단위만 바뀐다 */}
+        <Field label={`최소 주문량 (최소 몇 ${form.boxed ? boxName : unitName}부터)`} className="box-field"><input type="number" inputMode="numeric" min={1} max={1_000_000} step={1}
+          value={form.min_order_units} onChange={(e) => set("min_order_units", e.target.value)} placeholder="비우면 제한 없음" aria-describedby="product-box-hint" /></Field>
         <p id="product-box-hint" className="box-hint" style={{ ...S.hint, flexBasis: "100%", margin: 0 }}>
-          {Number.isInteger(factor) && factor >= 1 && form.unit.trim() !== "" && <strong>{unitConversion(1, form.order_unit.trim() || "박스", factor, form.unit.trim(), "=")} · </strong>}
-          {/* 미리보기 예: "1BOX = 100EA" (발주단위를 비우면 서버가 "박스"로 저장한다) */}
-          {Number.isInteger(moq) && moq >= 1 && form.unit.trim() !== "" && <strong>최소 {unitConversion(moq, boxed ? form.order_unit.trim() || "박스" : form.unit.trim(), boxed ? factor : 1, form.unit.trim(), "=")} · </strong>}
-          {/* 최소 주문량 미리보기 예: "최소 5BOX = 500EA", 발주단위 설정이 없으면 "최소 20EA" */}
-          박스·팩 등으로 구매할 때 환산계수와 단가를 채우세요. 둘 다 비워 저장하면 발주단위 설정을 해제합니다.</p>
+          {previews.length > 0 && <strong>{previews.join(" · ")}</strong>}
+          {moqCleared && "세는 단위가 바뀌어 최소 주문량을 비웠어요. 필요하면 새 단위로 다시 적어 주세요."}
+        </p>
         <div className="form-actions" style={S.buttons}>
           <button type="submit" disabled={busy || (!editing && activeSuppliers.length === 0)}>{editing === null ? "등록" : "수정 저장"}</button>
           {editing !== null && <button type="button" onClick={reset}>취소</button>}
@@ -255,7 +273,7 @@ function ProductsPage() {
       <table style={{ ...S.table, marginTop: 0 }}>
         <thead>
           <tr style={S.headRow}>
-            <th>SKU</th><th>품목명</th><th>옵션</th><th>단위</th><SortHeader label="단가" col="unit_cost" sort={sort} onSort={onSort} style={S.num} /><SortHeader label="안전재고" col="safety_stock" sort={sort} onSort={onSort} style={S.num} /><th>기본 공급업체</th><SortHeader label="리드타임" col="lead_time" sort={sort} onSort={onSort} style={S.num} /><th>상태</th>
+            <th>SKU</th><th>품목명</th><th>옵션</th><th>단위</th><SortHeader label="단가" col="unit_cost" sort={sort} onSort={onSort} style={S.num} /><SortHeader label="안전재고" col="safety_stock" sort={sort} onSort={onSort} style={S.num} /><th>기본 공급업체</th><SortHeader label="입고 소요일" col="lead_time" sort={sort} onSort={onSort} style={S.num} /><th>상태</th>
           </tr>
         </thead>
         <tbody>
@@ -284,7 +302,7 @@ function ProductsPage() {
         </tbody>
       </table>
       </div>
-      {list.meta?.total === 0 && <p style={S.empty}>조건에 맞는 품목이 없습니다.</p>}{/* 검색이나 필터 결과가 없을 때 안내한다. */}
+      {list.isCurrent && list.meta?.total === 0 && <p style={S.empty}>{emptyText}</p>}{/* 지금 조건의 응답이 온 뒤에만 보인다(이전 결과로 잘못 안내하지 않게) */}
       <Pager meta={list.meta} onPage={list.setPage} />
       {detail && <ProductDetail key={detail.id} product={detail} onClose={() => setDetailId(null)} onEdit={startEdit} onAddOption={startAddOption} />}
     </section>
