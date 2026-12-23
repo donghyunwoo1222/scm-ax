@@ -6,6 +6,7 @@ import { useEffect, useState } from "react"; // 처음 한 번 실행, 상태
 import { api, apiList } from "../../lib/api"; // 공통 API 호출 함수 (한 건, 목록)
 import { ErrorText } from "../../lib/list"; // 서버 오류 문장
 import { seoulToday } from "../../lib/movement-form"; // 이력 링크에 서울 기준 오늘을 쓴다
+import { readyText } from "../../lib/stock-text"; // 계산 가능 날짜 문장 (추천·재고 현황과 같다, #464)
 import { S, bodyRow } from "../../lib/styles"; // 화면 공통 스타일
 import { InsightsCard } from "./insights-card"; // 점검 제안 (#435)
 import { SetupChecklistCard } from "./setup-checklist-card"; // 시작하기 체크리스트
@@ -26,16 +27,18 @@ type Dashboard = {
   dead_stock: { days: number; count: number; items: DeadItem[]; stock_value?: ValueTotal }; // 장기재고 (기준 일수, 전체 건수, 화면에 보일 줄)
   shortage: { count: number; items: ShortItem[] }; // 부족 품목 (전체 건수, 화면에 보일 20줄)
   overstock: { days: number; count: number; items: OverItem[] }; // 과잉재고 (기준 일수 90, 전체 건수, 20줄)
-  todo?: { type: string; count: number; href: string }[]; // 오늘 할 일 (서버가 순서·역할·0건 숨김을 정해 보낸다, 이전 응답에는 없을 수 있다)
+  todo?: Todo[]; // 오늘 할 일 (서버가 순서·역할·0건 숨김을 정해 보낸다, 이전 응답에는 없을 수 있다)
 };
+type Todo = { type: string; count: number; href: string; ready_date?: string | null }; // ready_date 는 추천 준비 중 줄에만 있다
 // 할 일 종류별 행동 문장(건수를 넣어 만든다)과 이동 버튼 이름. 현황("승인할 발주서 1건")이 아니라 할 일("발주서 1건 승인하기")로 쓴다
-const TODO_TEXT: Record<string, [(n: string) => string, string]> = {
+const TODO_TEXT: Record<string, [(n: string, t: Todo) => string, string]> = {
   overdue_receipts: [(n) => `납기 지난 발주서 ${n}건 입고 확인하기`, "지연 발주 열기"],
   review_recommendations: [(n) => `발주 추천 ${n}품목 검토하기`, "추천 보기"],
   approve_orders: [(n) => `발주서 ${n}건 승인하기`, "승인할 발주 열기"],
   send_orders: [(n) => `승인된 발주서 ${n}건 공급업체에 보내기`, "보낼 발주 열기"],
   due_today_receipts: [(n) => `오늘 들어올 발주 ${n}건 입고 처리하기`, "오늘 입고 열기"],
   unknown_stock: [(n) => `판단 불가 품목 ${n}개 확인하기`, "재고 현황 열기"],
+  recommendation_pending: [(_, t) => `추천 준비 중: ${readyText(t.ready_date ?? null, t.count)}`, "추천 보기"], // 기다리면 되는 상태라 할 일이 아닌 안내로 쓴다
 };
 type ShortItem = { product_id: number; sku: string; name: string; unit: string; current_stock: number; available: number; reorder_point: number; recommended_quantity: number };
 type OverItem = { product_id: number; sku: string; name: string; unit: string; current_stock: number; avg_daily_sales: number; stock_value?: number | null };
@@ -85,7 +88,7 @@ export default function Page() {
   const money = (n: number | null | undefined) => (n == null ? "단가 없음" : `${won(n)}원`); // 재고 금액 한 줄
   const missingNote = (v?: ValueTotal) => (v && v.missing_cost_count > 0 ? ` (단가 없음 ${won(v.missing_cost_count)}개 제외)` : ""); // 합계에서 뺀 품목 안내
   const [first, ...rest] = data.todo ?? []; // 서버 순서의 1번이 "먼저 할 일", 나머지는 2번부터 (이전 응답에 todo 가 없으면 빈 목록)
-  const todoText = (t: { type: string; count: number }) => TODO_TEXT[t.type] ?? [(n: string) => `${t.type} ${n}건`, "열기"]; // 모르는 종류도 깨지지 않게
+  const todoText = (t: Todo) => TODO_TEXT[t.type] ?? [(n: string) => `${t.type} ${n}건`, "열기"]; // 모르는 종류도 깨지지 않게
   const today = seoulToday();
   const stockLimit = showMoreStock ? 20 : 3;
   const overItems = over.items.slice(0, stockLimit);
@@ -113,16 +116,16 @@ export default function Page() {
           {/* 고를 필요 없이 바로 하게 1번만 크게 보인다. 지연이면 붉은 테두리에 "지연" 글자도 붙여 색에만 기대지 않는다 */}
           <Link href={first.href} data-tour="dashboard-todo" className={`${styles.firstTodo} ${first.type === "overdue_receipts" ? styles.urgent : ""}`}>
             <span className={styles.todoText}>
-              <span className={styles.todoKicker}>먼저 할 일{first.type === "overdue_receipts" && <strong> · 지연</strong>}</span>
-              <strong className={styles.todoTitle}>{todoText(first)[0](won(first.count))}</strong>
+              <span className={styles.todoKicker}>{first.type === "recommendation_pending" ? "안내" : "먼저 할 일"}{first.type === "overdue_receipts" && <strong> · 지연</strong>}</span>
+              <strong className={styles.todoTitle}>{todoText(first)[0](won(first.count), first)}</strong>
             </span>
             <span style={S.linkButton}>{todoText(first)[1]}</span>
           </Link>
           {rest.length > 0 && (
             <ol className={styles.todoList} start={2} aria-label="그다음 할 일">
               {rest.map((t) => (
-                <li key={t.type} className={t.type === "unknown_stock" ? styles.todoQuiet : undefined}>
-                  <Link href={t.href}><span>{todoText(t)[0](won(t.count))}</span><span className={styles.todoGo}>{todoText(t)[1]} →</span></Link>
+                <li key={t.type} className={t.type === "unknown_stock" || t.type === "recommendation_pending" ? styles.todoQuiet : undefined}>
+                  <Link href={t.href}><span>{todoText(t)[0](won(t.count), t)}</span><span className={styles.todoGo}>{todoText(t)[1]} →</span></Link>
                 </li>
               ))}
             </ol>

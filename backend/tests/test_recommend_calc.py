@@ -206,6 +206,22 @@ def test_no_history_is_insufficient_data():
     assert calc(first_movement_date=None, sales_30d=0, stock=0).code == "INSUFFICIENT_DATA"
 
 
+def test_ready_date_is_first_movement_plus_14_days():
+    """계산 가능한 첫 날(#464) = 첫 입출고 + 14일. 12-23 첫 기록 → 1-5(13일째)까지 데이터 부족, 1-6(14일째)부터 계산(S6 경계와 같다)."""
+    first = date(2026, 12, 23)
+    for today in (first, date(2027, 1, 5)):  # 첫 기록 당일, 13일째
+        r = calc(today=today, first_movement_date=first)
+        assert (r.code, r.ready_date) == ("INSUFFICIENT_DATA", date(2027, 1, 6))
+    assert calc(today=date(2027, 1, 6), first_movement_date=first).recommended_quantity == 160  # 안내한 날에 실제로 계산된다
+
+
+def test_ready_date_only_for_insufficient_data_with_history():
+    """이력이 없으면 날짜를 지어내지 않는다. 다른 제외 사유에도 날짜가 없다."""
+    assert calc(first_movement_date=None).ready_date is None
+    assert calc(supplier_active=False, first_movement_date=TODAY).ready_date is None  # MISSING_INFO: 기다려도 풀리지 않는다
+    assert calc(sales_30d=0).ready_date is None  # NO_SALES_30D
+
+
 def test_ceil_6_1_becomes_7():
     """올림 전 6.1 → 7 (반올림이면 6). 판매 1, 리드타임 19, 안전재고 5, 가용 0: 1/30 × 33 + 5 = 6.1."""
     assert calc(sales_30d=1, lead_time=19, safety_stock=5, stock=0).recommended_quantity == 7

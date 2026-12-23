@@ -6,7 +6,7 @@
 
 import math  # 추천 수량을 올림(ceil)할 때 쓴다
 import statistics  # 안전재고 제안의 표준편차(pstdev)
-from dataclasses import dataclass  # 결과 묶음 모양
+from dataclasses import dataclass, field  # 결과 묶음 모양, 칸별 설정
 from datetime import date, timedelta  # 오늘·첫 입출고 날짜 타입, 날짜 더하기
 from fractions import (
     Fraction,  # 정확한 분수 계산 (float 오차로 31 이 31.000000000000004 → 올림 32 가 되는 것을 막는다)
@@ -35,6 +35,7 @@ class Excluded:
 
     code: str  # MISSING_INFO / INSUFFICIENT_DATA / NO_SALES_30D
     message: str  # 화면 안내 문장
+    ready_date: date | None = field(default=None, compare=False)  # 추천을 계산할 수 있는 첫 날(데이터 부족이고 이력이 있을 때만, #464). 안내용이라 결과 비교에서는 뺀다
 
 
 @dataclass(frozen=True)
@@ -93,8 +94,9 @@ def calculate_recommendation(
     # 제외 검사: 위에서부터 먼저 걸린 하나만 돌려준다 (MISSING_INFO → INSUFFICIENT_DATA → NO_SALES_30D, 확정)
     if not supplier_active:  # 1순위: 기본 공급업체가 비활성이면
         return _excluded("MISSING_INFO")  # S7
-    if first_movement_date is None or (today - first_movement_date).days < MIN_HISTORY_DAYS:  # 2순위: 이력 없음 또는 14일 미만
-        return _excluded("INSUFFICIENT_DATA")  # S6 (13일 전 → 제외, 14일 전 → 계산), S14
+    ready_date = None if first_movement_date is None else first_movement_date + timedelta(days=MIN_HISTORY_DAYS)  # 계산 가능한 첫 날 (예: 12-23 첫 기록 → 1-6)
+    if ready_date is None or today < ready_date:  # 2순위: 이력 없음 또는 14일 미만
+        return _excluded("INSUFFICIENT_DATA", ready_date)  # S6 (13일 전 → 제외, 14일 전 → 계산), S14
     if sales_30d <= 0:  # 3순위: 최근 30일 순판매가 없으면
         return _excluded("NO_SALES_30D")  # S5
 
@@ -169,9 +171,9 @@ def is_overstock(stock: int, result: Recommendation | Excluded) -> bool:
     return stock >= result.avg_daily_sales * OVERSTOCK_DAYS
 
 
-def _excluded(code: str) -> Excluded:
-    """제외 코드로 결과를 만든다."""
-    return Excluded(code, EXCLUDED_MESSAGES[code])
+def _excluded(code: str, ready_date: date | None = None) -> Excluded:
+    """제외 코드로 결과를 만든다. ready_date 는 데이터 부족일 때만 넘긴다."""
+    return Excluded(code, EXCLUDED_MESSAGES[code], ready_date)
 
 
 def _num(x: Fraction) -> str:

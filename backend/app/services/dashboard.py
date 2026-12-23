@@ -186,11 +186,15 @@ def shortage_and_overstock(company_id: int, db: Session, today: date, rows: list
 def todo_items(role: str, orders: dict, rows: list[tuple]) -> list[dict]:
     """오늘 할 일 (#196). 새 계산 없이 이미 구한 발주 건수와 추천 계산 결과만 센다. 건수 0인 줄은 뺀다.
 
-    순서(고정): 납기 지연 → 부족·추천 검토 → 승인 대기(관리자) / 보낼 발주(직원) → 오늘 입고 예정 → 판단 불가(맨 끝).
+    순서(고정): 납기 지연 → 부족·추천 검토 → 승인 대기(관리자) / 보낼 발주(직원) → 오늘 입고 예정 → 판단 불가 또는 추천 준비 중(맨 끝).
     예) 추천 대상 3품목이면 review 3건 → /recommendations 목록도 3건이다(같은 계산).
     """
     review = sum(1 for *_, result in rows if not isinstance(result, Excluded) and result.recommended_quantity is not None)  # /recommendations items 와 같은 조건
-    unknown = sum(1 for *_, result in rows if stock_status(result) == "UNKNOWN")  # /stock?status=UNKNOWN 과 같은 판정
+    unknown = [result for *_, result in rows if isinstance(result, Excluded)]  # /stock?status=UNKNOWN 과 같은 판정 (제외된 품목 = 판단 불가)
+    ready_dates = [result.ready_date for result in unknown if result.ready_date]  # 기다리면 계산되는 품목들의 날짜
+    # 준비 중(#464): 판단 불가가 모두 데이터 부족이고 날짜가 하나라도 있으면 경고 대신 안내한다.
+    # 다른 사유가 섞이거나 이력이 하나도 없으면 사람이 할 일이 있으니 지금처럼 확인을 요청한다.
+    preparing = bool(ready_dates) and all(result.code == "INSUFFICIENT_DATA" for result in unknown)
     po_link = "/purchase-orders?status="
     lines = [
         ("overdue_receipts", orders["overdue"], po_link + "ORDERED&receipt_due=OVERDUE"),
@@ -198,9 +202,12 @@ def todo_items(role: str, orders: dict, rows: list[tuple]) -> list[dict]:
         # 승인은 관리자만, 보내는 일은 직원 몫이라 역할마다 한 줄만 둔다
         *([("approve_orders", orders["draft"], po_link + "DRAFT")] if role == "ADMIN" else [("send_orders", orders["approved"], po_link + "APPROVED")]),
         ("due_today_receipts", orders["due_today"], po_link + "ORDERED&receipt_due=TODAY"),
-        ("unknown_stock", unknown, "/inventory?status=UNKNOWN"),
+        ("recommendation_pending", len(unknown), "/recommendations") if preparing else ("unknown_stock", len(unknown), "/inventory?status=UNKNOWN"),
     ]
-    return [{"type": t, "count": n, "href": h} for t, n, h in lines if n > 0]
+    todo = [{"type": t, "count": n, "href": h} for t, n, h in lines if n > 0]
+    if preparing:
+        todo[-1]["ready_date"] = min(ready_dates)  # 준비 중 줄은 늘 맨 끝이다. 가장 빠른 날짜를 보여 준다
+    return todo
 
 
 def get_dashboard(company_id: int, db: Session, today: date, role: str = "STAFF") -> dict:
