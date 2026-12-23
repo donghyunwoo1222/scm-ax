@@ -1,11 +1,18 @@
 """품목 관리 (F3). 모든 함수는 company_id 를 첫 번째 인자로 받는다(R1)."""
 
-from sqlalchemy import Select, func, or_  # 조회문 타입과 조건 중 하나라도 맞는 비교
+from sqlalchemy import (  # 조회문 타입, 숫자 변환, 조건 중 하나라도 맞는 비교
+    Numeric,
+    Select,
+    cast,
+    func,
+    or_,
+    select,
+)
 from sqlalchemy.exc import IntegrityError  # 제약 위반 오류
 from sqlalchemy.orm import Session  # DB 세션 타입
 
 from app.errors import AppError  # 공통 오류
-from app.models import Product, Supplier  # 품목, 공급업체 표
+from app.models import Company, Product, Supplier  # 회사, 품목, 공급업체 표
 from app.pagination import PageParams, paginate  # 목록 쪽 나누기
 from app.schemas.products import ProductCreate, ProductUpdate  # 요청 모양
 from app.services.tenant import check_ref, get_owned, scoped  # 회사 분리 도우미 (#23)
@@ -85,13 +92,27 @@ def get_product(company_id: int, db: Session, product_id: int) -> Product:
     return get_owned(company_id, db, Product, product_id)  # 다른 회사·없는 id 는 404
 
 
+def next_sku(company_id: int, db: Session) -> str:
+    """SKU 를 비웠을 때 쓸 코드: 우리 회사 P-숫자 코드 중 가장 큰 번호 + 1 (#467). 예) P-0007 까지 있으면 P-0008, 하나도 없으면 P-0001.
+
+    직접 입력한 P-0007 과 비활성 품목도 센다. 개수로 세면 중간 번호를 직접 쓴 회사에서 겹치기 때문이다.
+    회사 행을 잠가 같은 회사의 동시 등록을 한 줄로 세운다. 두 요청이 같은 최댓값을 읽어 둘 다 P-0008 을 만드는 일을 막는다(발주번호와 같은 방식).
+    shortcut: 그 순간 다른 사람이 같은 코드를 직접 입력하면 409 가 난다. 실제로 생기면 다음 번호로 다시 시도하게 바꾼다.
+    """
+    db.execute(select(Company.id).where(Company.id == company_id).with_for_update())  # 먼저 잠근 뒤 아래에서 최댓값을 새로 읽는다
+    last = db.scalar(select(func.max(cast(func.substr(Product.sku, 3), Numeric))).where(  # "P-0007" 의 셋째 글자부터 = 7
+        Product.company_id == company_id, Product.sku.regexp_match("^P-[0-9]{1,40}$")))  # P-ABC 는 번호가 아니라 뺀다. 40자리: SKU 50자 한도 안
+    return f"P-{int(last or 0) + 1:04d}"  # 최소 4자리. 9999 다음은 P-10000
+
+
 def create_product(company_id: int, db: Session, data: ProductCreate) -> Product:
-    """품목 등록. 기본 공급업체는 같은 회사의 활성 업체만."""
+    """품목 등록. 기본 공급업체는 같은 회사의 활성 업체만. SKU 를 비우면 서버가 만든다(#467)."""
     check_box_settings(data.units_per_box, data.box_unit_cost)
     check_default_supplier(company_id, db, data.default_supplier_id)  # 다른 회사 404, 비활성 409
     values = data.model_dump()  # 요청 칸
     values["order_unit"] = order_unit_for(data.units_per_box, data.order_unit, sent=data.order_unit is not None)
     check_option_unique(company_id, db, data.group_code, data.color, data.size, data.spec)  # 같은 그룹에 같은 옵션이면 409
+    values["sku"] = data.sku or next_sku(company_id, db)  # 다른 검사를 모두 통과한 뒤에만 회사 행을 잠근다
     product = Product(company_id=company_id, **values)  # 요청 칸 + 회사 (회사는 토큰에서)
     db.add(product)  # 세션에 올림
     commit_product(db)  # 확정, 같은 SKU 면 409

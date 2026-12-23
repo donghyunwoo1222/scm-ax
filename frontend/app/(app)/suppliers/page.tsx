@@ -19,7 +19,7 @@ import { S, bodyRow } from "../../lib/styles"; // 화면 공통 스타일
 type Supplier = {
   id: number; // 번호
   name: string; // 업체명
-  lead_time_days: number; // 리드타임(일)
+  lead_time_days: number; // 입고 소요일(리드타임)
   contact_name: string | null; // 담당자
   phone: string | null; // 연락처
   email: string | null; // 이메일
@@ -36,7 +36,7 @@ const EMPTY = { name: "", lead_time_days: "", contact_name: "", phone: "", email
 type Form = typeof EMPTY;
 
 // 오류 details 의 칸 이름 → 화면 이름
-const LABELS = { name: "업체명", lead_time_days: "리드타임", contact_name: "담당자", phone: "연락처", email: "이메일", payment_terms: "지불조건", memo: "메모", default_currency: "기본 통화", default_freight_terms: "기본 운송비 조건", default_special_terms: "기본 특약" };
+const LABELS = { name: "업체명", lead_time_days: "입고 소요일", contact_name: "담당자", phone: "연락처", email: "이메일", payment_terms: "지불조건", memo: "메모", default_currency: "기본 통화", default_freight_terms: "기본 운송비 조건", default_special_terms: "기본 특약" };
 
 // 공급업체 화면 (주소 /suppliers): 목록 + 등록·수정 폼 (수정·비활성은 업체 상세 화면에서 시작한다)
 export default function SuppliersPage() {
@@ -102,7 +102,7 @@ export default function SuppliersPage() {
       <form className="form-compact field-form" onSubmit={(e) => { e.preventDefault(); run(() => save(e)); }} style={S.formGrid}>
         {/* 등록·수정 폼: 칸을 가로로 나열 */}
         <Field label="업체명*"><input value={form.name} onChange={(e) => set("name", e.target.value)} /></Field>
-        <Field label={<>입고 소요일(일)* <InfoTip label="입고 소요일 설명" detail="발주 후 입고까지 걸리는 기간(리드타임)" /></>}><input type="number" inputMode="numeric" value={form.lead_time_days} onChange={(e) => set("lead_time_days", e.target.value)} /></Field>
+        <Field label="입고 소요일 (주문 후 도착까지 걸리는 날)*"><input type="number" inputMode="numeric" value={form.lead_time_days} onChange={(e) => set("lead_time_days", e.target.value)} /></Field>
         {/* 음수·소수 검사는 서버가 한다 (화면은 서버 message 를 보여준다) */}
         <Field label="담당자" className="field-half"><input value={form.contact_name} onChange={(e) => set("contact_name", e.target.value)} /></Field>
         <Field label="연락처" className="field-half"><input value={form.phone} onChange={(e) => set("phone", e.target.value)} /></Field>

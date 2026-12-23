@@ -143,8 +143,6 @@ export function MovementForm({ types, initialType = types[0] }: { types: Movemen
       )}
       <Field label={`수량${product ? ` (재고 단위 ${product.unit})` : ""}*`} className="field-half"><input type="number" inputMode="numeric" min={1} step={1} value={quantity} aria-invalid={quantityError || undefined}
         aria-describedby={[product && stockStatusId, quantityError && "movement-error"].filter(Boolean).join(" ") || undefined} onChange={(e) => setQuantity(e.target.value)} />
-        {preview && <span className="movement-preview" role="status">{preview}</span>}
-        {/* 기록 전에 결과를 미리 보인다. 저장은 막지 않는다(서버가 판단) */}
       </Field>
       <Field label={dateLabel} className="field-half">
         <input type="date" max={today || undefined} value={date} onChange={(e) => setDate(e.target.value)} />
@@ -154,6 +152,8 @@ export function MovementForm({ types, initialType = types[0] }: { types: Movemen
         <Field label="사유*"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 실사 차이" /></Field>
       )}
       <Field label="메모" className="field-grow"><input value={memo} onChange={(e) => setMemo(e.target.value)} /></Field>
+      <p className="movement-preview" role="status">{preview}</p>
+      {/* 기록 전에 결과를 미리 보인다. 저장은 막지 않는다(서버가 판단). 비어 있어도 자리를 비워 두어 등록 버튼이 밀리지 않는다 (#467) */}
       <div className="sticky-actions"><button type="submit" disabled={busy}>{busy ? "등록 중…" : "등록"}</button></div>{/* 휴대폰에서는 화면 아래에 붙는다. 데스크톱에서는 감싼 상자가 없는 것처럼 그린다 (globals.css) */}
       {type === "ADJUSTMENT" && (
         <p className="reason-chips">
