@@ -14,6 +14,8 @@ import { unitConversion } from "../../lib/po"; // 발주단위 환산 미리보�
 import { StatusBadge } from "../../lib/status-badge"; // 색 + 글자 + 아이콘 상태 배지
 import { useToast } from "../../lib/toast"; // 성공 알림 토스트
 import { useSubmitLock } from "../../lib/submit-lock"; // 중복 클릭 잠금
+import { openNewForm } from "../../lib/new-form"; // 주소가 #new 면 등록 폼을 펼친다 (#465)
+import { NEW_FORM_HASH } from "../../lib/setup-checklist"; // 등록 폼을 펼친 채로 여는 주소 표시 (#465)
 import { S, bodyRow } from "../../lib/styles"; // 화면 공통 스타일
 import { SortHeader } from "../../lib/sort-header"; // 누르면 정렬되는 머리 칸 (지시서 6장 C)
 import { parseSort, sortParam, type Sort } from "../../lib/table-sort"; // 정렬 규칙
@@ -92,6 +94,8 @@ function ProductsPage() {
     loadSuppliers().catch((e) => { if (active) setError(e); }); // 공급업체를 못 불러오면 기존 오류 영역에 표시한다
     return () => { active = false; }; // 화면을 닫으면 남은 요청 결과를 무시한다
   }, []);
+
+  useEffect(() => openNewForm(registration.current), []); // "시작하기"에서 왔으면 등록 폼을 펼친 채로 연다
 
   function set(field: keyof Form, value: string) {
     setForm({ ...form, [field]: value }); // 한 칸만 바꾼다
@@ -205,7 +209,7 @@ function ProductsPage() {
       {createdSku && <p role="status" style={S.ok}>품목을 등록했습니다. (SKU {createdSku}) <Link href="/receipts#direct-receipt">입고 등록으로 이동</Link></p>}
       <details ref={registration} className="smooth-details" style={S.sectionCard}>
       <summary>{editing ? `${editing.name} 수정` : "품목 등록"}</summary>
-      {!editing && activeSuppliers.length === 0 && <p>기본 공급업체가 필요합니다. <Link href="/suppliers">공급업체 등록</Link></p>}
+      {!editing && activeSuppliers.length === 0 && <p>기본 공급업체가 필요합니다. <Link href={`/suppliers${NEW_FORM_HASH}`}>공급업체 등록</Link></p>}
       <form className="form-compact field-form" onSubmit={(e) => { e.preventDefault(); run(() => save(e)); }} style={S.formGrid}>
         {/* 등록·수정 폼. 모바일에서는 짧은 항목을 두 칸씩 묶고, 설명이 든 긴 라벨은 잘리지 않게 한 줄을 다 쓴다 */}
         <Field label={editing ? "SKU (품목 코드)*" : "SKU (품목 코드, 비우면 자동)"} className="fld-sku"><input value={form.sku} onChange={(e) => set("sku", e.target.value)} /></Field>

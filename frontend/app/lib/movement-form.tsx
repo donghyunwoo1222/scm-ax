@@ -1,7 +1,7 @@
 "use client"; // 입력을 다루는 폼이라 브라우저에서 실행
 
 import Link from "next/link"; // 발주 입고 이력에서 발주서로 이동한다.
-import { FormEvent, useCallback, useEffect, useId, useRef, useState } from "react"; // 폼 제출, 불러오기, 현재고 안내 연결, 중복 방지, 상태
+import { FormEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"; // 폼 제출, 불러오기, 현재고 안내 연결, 중복 방지, 상태
 
 import { api, ApiError, apiList } from "./api"; // 공통 API 호출 함수, 서버 오류
 import { useConfirmedPost } from "./confirmed-post"; // 멱등 키 + 확인 경고 재전송 (#190)
@@ -13,6 +13,7 @@ import { useToast } from "./toast"; // 성공 알림 토스트
 import { ProductOption, ProductPicker } from "./product-picker"; // 전체 품목에서 검색해 바로 선택한다
 import { quantityLabel } from "./po"; // 품목 단위로 재고·수량을 표시한다.
 import { previewStock, REASON_CHIPS } from "./stock-text"; // 변동 미리보기 문장, 사유 빠른 칩
+import { nextStepAfter } from "./setup-checklist"; // 첫 입고·첫 판매 뒤 안내할 다음 단계 (#465)
 import { S } from "./styles"; // 화면 공통 스타일
 
 export type MovementType = "RECEIPT" | "SALE" | "DISPOSAL" | "OTHER_OUT" | "ADJUSTMENT"; // 서버가 받는 유형 5개
@@ -52,6 +53,9 @@ export function MovementForm({ types, initialType = types[0] }: { types: Movemen
   const sending = useRef(false); // 상태값은 다음 화면 갱신 뒤에야 바뀌어 더블클릭을 못 막으므로, 즉시 바뀌는 ref 로 한 번 더 막는다
   const [savedCount, setSavedCount] = useState(0); // 등록에 성공한 횟수 (바뀌면 아래 최근 이력을 다시 불러온다)
 
+  const [savedType, setSavedType] = useState<MovementType | null>(null); // 방금 등록한 유형 (다음 단계 링크를 정한다)
+  useLayoutEffect(() => () => setSavedType(null), []); // Next.js 는 떠난 화면을 숨겨만 두므로, 떠날 때 지워 돌아왔을 때 지난 안내가 남지 않게 한다
+
   useEffect(() => {
     const t = seoulToday(); // 화면이 열린 뒤 오늘 날짜를 정한다
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 브라우저에서만 알 수 있는 오늘 날짜를 상태에 넣는 것이 이 효과의 목적이다
@@ -90,6 +94,7 @@ export function MovementForm({ types, initialType = types[0] }: { types: Movemen
       stockRequest.current += 1; // 등록 전에 요청한 재고가 새 수량을 덮지 않도록 한다
       setStock(r.stock_after);
       setQuantity(""); setReason(""); setMemo(""); // 다음 입력을 위해 비운다 (품목·유형·날짜는 유지)
+      setSavedType(type);
       setSavedCount((n) => n + 1); // 방금 등록한 줄이 최근 이력 맨 위에 보이도록 다시 불러오게 한다
     } catch (e) {
       setError(e); // 입력값은 지우지 않는다. 서버 문장 그대로 (재고 부족이면 현재고 숫자 포함)
@@ -166,10 +171,25 @@ export function MovementForm({ types, initialType = types[0] }: { types: Movemen
         <ErrorText error={error} labels={labels} id="movement-error" />
       </div>
     </form>
+    {savedType && <NextStep key={savedCount} type={savedType} />}
     <RecentMovements types={types} refreshKey={savedCount} />
     {/* 등록 폼 아래의 최근 이력 표. 이력을 못 불러와도 위의 등록 폼은 그대로 동작한다 */}
     </>
   );
+}
+
+// 시작하기를 아직 끝내지 않은 회사에만 보이는 다음 단계 링크. 등록할 때마다 새로 그려(key) 판매 기록 수를 다시 묻는다
+function NextStep({ type }: { type: MovementType }) {
+  const [salesTotal, setSalesTotal] = useState<number | null>(null); // 불러오기 전·실패는 null
+  useEffect(() => {
+    if (type !== "RECEIPT" && type !== "SALE") return; // 폐기·조정 뒤에는 안내할 단계가 없다
+    let live = true; // 다음 등록이 먼저 끝나면 늦게 온 응답은 버린다
+    apiList("/inventory-movements?movement_type=SALE&page_size=1").then((r) => { if (live) setSalesTotal(r.meta.total); })
+      .catch(() => { /* 등록은 이미 끝났으니 링크만 보이지 않는다 */ });
+    return () => { live = false; };
+  }, [type]);
+  const next = salesTotal === null ? null : nextStepAfter(type, salesTotal);
+  return next && <p role="status"><Link href={next.href}>{next.text}</Link></p>;
 }
 
 // 최근 이력 한 줄: GET /inventory-movements 응답 중 이 표가 쓰는 칸
