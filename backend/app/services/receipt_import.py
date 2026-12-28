@@ -35,6 +35,7 @@ from app.services.sales_import import (  # 판매 가져오기의 파일 읽기�
     suggest_columns,
 )
 
+OPENING_STOCK_MEMO = "기초 재고"  # 화면 직접 입력이 쓰는 메모(frontend setup-checklist.ts)와 같은 글자 (#466)
 HINTS = {  # 열 미리 선택 힌트 (일반 낱말만)
     "product_col": ["상품코드", "상품 코드", "품목코드", "sku", "상품번호"],
     "quantity_col": ["수량", "qty", "quantity"],
@@ -332,6 +333,7 @@ def commit(company_id: int, db: Session, user_id: int, filename: str, content: b
         #    잠금은 ①과 같은 번호순이라 이미 잡은 품목은 바로 통과하고, 새 품목은 이 트랜잭션이 만든 행이라 기다리지 않는다
         stock_service.register_movements(
             company_id, db, user_id, movement_type="RECEIPT",
+            memo=OPENING_STOCK_MEMO if opts.opening_stock else None,  # 기초 재고도 유형은 입고 그대로, 메모로만 구분한다 (#466)
             rows=[{"product_id": ids[c.sku], "quantity": c.quantity, "movement_date": c.day, "external_ref": c.ref}
                   for c in result["to_apply"]],
         )

@@ -28,7 +28,8 @@ const LABELS = { product_id: "품목", quantity: "수량", direction: "방향", 
 export const seoulToday = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
 
 // 입출고 등록 폼. types 로 이 화면에서 고를 수 있는 유형을 정한다 (입고 화면은 입고만, 출고 화면은 나머지)
-export function MovementForm({ types, initialType = types[0] }: { types: MovementType[]; initialType?: MovementType }) {
+// initialMemo 는 미리 채울 메모. 등록한 뒤에도 다시 채워서 여러 품목을 이어 넣을 때 매번 적지 않는다 (기초 재고 #466)
+export function MovementForm({ types, initialType = types[0], initialMemo = "" }: { types: MovementType[]; initialType?: MovementType; initialMemo?: string }) {
   const [type, setType] = useState<MovementType>(initialType); // 직접 열었으면 실사 조정도 기본으로 고를 수 있다.
   const dateLabel = type === "ADJUSTMENT" ? "조정일" : type === "RECEIPT" ? "입고일" : "출고일";
   const labels = { ...LABELS, movement_date: dateLabel }; // 오류 문장의 칸 이름도 같은 글자로
@@ -40,7 +41,7 @@ export function MovementForm({ types, initialType = types[0] }: { types: Movemen
   const [reason, setReason] = useState(""); // 조정 사유
   const [today, setToday] = useState(""); // 서울 기준 오늘 (서버 렌더링 때 시각을 읽으면 빌드가 막혀 화면이 열린 뒤 채운다)
   const [date, setDate] = useState(""); // 입출고일, 기본 서울 오늘
-  const [memo, setMemo] = useState(""); // 메모
+  const [memo, setMemo] = useState(initialMemo); // 메모
   const [stock, setStock] = useState<number | "loading" | "unavailable">("loading"); // 0도 조회된 현재고로 표시한다
   const stockStatusId = useId();
   const stockRequest = useRef(0); // 품목 변경이나 저장보다 먼저 시작한 조회는 버린다
@@ -93,7 +94,7 @@ export function MovementForm({ types, initialType = types[0] }: { types: Movemen
       toast(`${label}를 등록했어요 · 현재고 ${quantityLabel(r.stock_after, product?.unit)}`); // 예: "KB-101 입고 5개를 등록했어요 · 현재고 27개" (현재고는 서버가 돌려준 등록 직후 값)
       stockRequest.current += 1; // 등록 전에 요청한 재고가 새 수량을 덮지 않도록 한다
       setStock(r.stock_after);
-      setQuantity(""); setReason(""); setMemo(""); // 다음 입력을 위해 비운다 (품목·유형·날짜는 유지)
+      setQuantity(""); setReason(""); setMemo(memo && initialMemo); // 다음 입력을 위해 비운다 (품목·유형·날짜는 유지). 미리 채운 메모는 다시 채우되, 직접 지웠으면 빈 채로 둔다
       setSavedType(type);
       setSavedCount((n) => n + 1); // 방금 등록한 줄이 최근 이력 맨 위에 보이도록 다시 불러오게 한다
     } catch (e) {

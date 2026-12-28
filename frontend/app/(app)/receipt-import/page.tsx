@@ -1,11 +1,13 @@
 "use client"; // 파일 선택·열 지정 등 브라우저에서 동작하는 화면
 
-import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation"; // 입고 화면의 "파일로 한 번에 넣기"가 보낸 ?opening=1 을 읽는다
+import { Suspense, useEffect, useRef, useState } from "react";
 import { api, apiListAll } from "../../lib/api"; // 서버 호출
 import { fetchSuggest, NO_AI_NOTICE, NO_AI_REASONS, ReadingConfirm, type Suggest } from "../../lib/import-suggest"; // "이렇게 읽었어요" (#193)
 import { isPreviewChanged, PREVIEW_CHANGED_NOTICE } from "../../lib/import-commit"; // 반영 409(미리보기와 달라짐) 처리 (#258)
 import { ErrorText } from "../../lib/list"; // 서버 오류 문장
 import { FileDrop } from "../../lib/file-drop"; // 파일 올리기 칸 (끌어 놓기 포함)
+import { OPENING_STOCK_MEMO } from "../../lib/setup-checklist"; // 기초 재고 메모 글자
 import { S } from "../../lib/styles"; // 공통 스타일
 import { ImportsBack } from "../../lib/imports-back"; // "← 가져오기" 돌아가기 링크 (#379)
 import { InfoTip } from "../../lib/tip"; // 보조 설명 말풍선
@@ -39,6 +41,16 @@ const SHOW_KEYS: Key[] = ["product_col", "quantity_col"]; // 짝이 없어도 �
 const toCols = (m: Record<Key, number | null>) => Object.fromEntries(KEYS.map((k) => [k, m[`${k}_col`] === null ? NONE : String(m[`${k}_col`])])) as Record<ColKey, string>;
 
 export default function Page() {
+  return <Suspense fallback={<p>불러오는 중…</p>}><KeyedImport /></Suspense>; // 주소를 읽는 부분만 브라우저에서 그린다
+}
+
+// 주소의 ?opening=1 이 바뀌면 화면을 새로 시작한다 (Next.js 가 떠난 화면을 숨겨만 두어 지난 체크가 남지 않게)
+function KeyedImport() {
+  const opening = useSearchParams().get("opening") === "1";
+  return <ReceiptImport key={String(opening)} initialOpening={opening} />;
+}
+
+function ReceiptImport({ initialOpening }: { initialOpening: boolean }) {
   const [file, setFile] = useState<File | null>(null);
   const [info, setInfo] = useState<Inspect | null>(null);
   const [cols, setCols] = useState(EMPTY); // 열 번호(글자) 또는 NONE
@@ -46,6 +58,7 @@ export default function Page() {
   const [supplier, setSupplier] = useState(""); // 새 품목의 기본 공급업체
   const [preview, setPreview] = useState<Preview | null>(null);
   const [exclude, setExclude] = useState(false);
+  const [opening, setOpening] = useState(initialOpening); // 창고에 이미 있던 재고인지. 켜면 입고마다 메모 "기초 재고"가 남는다 (#466)
   const [done, setDone] = useState<Done | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -81,12 +94,12 @@ export default function Page() {
   const num = (v: string) => (v === NONE ? null : Number(v));
   const options = (excludeProblems: boolean, c = cols, expectedApplyCount?: number) => JSON.stringify({
     ...Object.fromEntries(KEYS.map((k) => [`${k}_col`, num(c[k])])),
-    default_supplier_id: supplier ? Number(supplier) : null, exclude_problems: excludeProblems,
+    default_supplier_id: supplier ? Number(supplier) : null, exclude_problems: excludeProblems, opening_stock: opening,
     ...(expectedApplyCount === undefined ? {} : { expected_apply_count: expectedApplyCount }), // 반영 때만: 미리보기에서 본 건수
   });
   const receipts = cols.quantity !== NONE; // 수량 열을 골랐으면 입고 모드
   const [missing, setMissing] = useState<string[]>([]); // 미리보기를 눌렀을 때 비어 있던 필수 칸
-  const requiredCols: [ColKey, string][] = [["product", "상품 코드(SKU)"], ...(receipts ? [["date", "입고일"] as [ColKey, string]] : [])]; // 수량 열을 골랐으면 입고일도 필수
+  const requiredCols: [ColKey, string][] = [["product", "상품 코드(SKU)"], ...(initialOpening ? [["quantity", "수량"] as [ColKey, string]] : []), ...(receipts ? [["date", "입고일"] as [ColKey, string]] : [])]; // 수량 열을 골랐으면 입고일도 필수. 기초 재고를 넣으러 왔으면 수량도 필수 (빠지면 품목만 등록되고 재고는 0으로 남는다)
   // 필수 칸이 비었으면 버튼을 막는 대신, 첫 빈 칸으로 포커스를 옮기고 빨간 안내를 보여준다
   const tryPreview = () => {
     const miss = requiredCols.filter(([k]) => cols[k] === NONE);
@@ -100,6 +113,7 @@ export default function Page() {
     reqId.current++; // 이전 파일의 늦은 /suggest 결과를 버리게 한다
     setMissing([]);
     setFile(next); setInfo(null); setPreview(null); setDone(null); setError(null); setExclude(false); setCols(EMPTY);
+    setOpening(initialOpening); // 다음 파일은 평소 입고일 수 있어 체크를 처음 값으로 되돌린다
     setReading(false); setSuggestion(null); setNotice(null);
   }
 
@@ -183,6 +197,9 @@ export default function Page() {
 
       <div style={S.sectionCard}>
         <h2 style={{ marginTop: 0 }}>1. 파일 올리기</h2>
+        {initialOpening && (
+          <p style={{ marginBottom: "var(--space-sm)" }}>지금 있는 재고를 넣으려면 파일에 상품 코드, 수량, 입고일(창고에서 센 날) 열이 필요합니다. 아직 등록하지 않은 품목은 품목명, 단위, 단가 열도 넣으세요.</p>
+        )}
         <FileDrop key={inputKey} label="입고·품목 파일" disabled={busy} fileName={file?.name}
           meta={info ? `데이터 ${info.row_count.toLocaleString()}행` : undefined}
           onFile={(f) => { if (f) void inspect(f); else reset(null); }} />
@@ -213,7 +230,7 @@ export default function Page() {
           <h3 style={SUB}>입고</h3>
           <div className="form-compact field-form" style={S.formGrid}>
             {colSelect("상품 코드(SKU)", "product", true)}
-            {colSelect("수량 (없으면 품목만 등록)", "quantity")}
+            {initialOpening ? colSelect("수량", "quantity", true) : colSelect("수량 (없으면 품목만 등록)", "quantity")}
             {receipts && colSelect("입고일", "date", true)}
             {receipts && colSelect("고유 번호 (선택)", "ref")}
           </div>
@@ -310,6 +327,12 @@ export default function Page() {
               <label style={CHECK}>
                 <input type="checkbox" checked={exclude} disabled={busy} onChange={(e) => setExclude(e.target.checked)} />
                 문제 행 {preview.problem_count}건 제외하고 반영
+              </label>
+            )}
+            {preview.apply_count > 0 && (
+              <label style={CHECK}>
+                <input type="checkbox" checked={opening} disabled={busy} onChange={(e) => setOpening(e.target.checked)} />
+                창고에 이미 있던 재고예요 (메모에 &quot;{OPENING_STOCK_MEMO}&quot;를 남깁니다)
               </label>
             )}
             <button type="button" className="primary-action" disabled={busy || !canCommit} aria-describedby={blockReason ? "commit-block-reason" : undefined} onClick={() => void commit()}>

@@ -262,6 +262,7 @@ def register_movements(
     rows: list[dict],
     sales_channel: str | None = None,
     reason: str | None = None,
+    memo: str | None = None,
 ) -> None:
     """같은 유형의 이력 여러 줄을 한 번에 쓴다 (#211). register_movement 를 줄마다 부른 것과 결과가 같다.
 
@@ -295,7 +296,7 @@ def register_movements(
     db.execute(insert(InventoryMovement), [  # ② 추가만 한다 (이력은 고치거나 지우지 않는다)
         {"company_id": company_id, "product_id": r["product_id"], "created_by": user_id, "movement_type": movement_type,
          "direction": r.get("direction", direction), "quantity": r["quantity"], "movement_date": r["movement_date"],
-         "sales_channel": sales_channel, "reason": reason, "external_ref": r.get("external_ref")}
+         "sales_channel": sales_channel, "reason": reason, "memo": memo, "external_ref": r.get("external_ref")}
         for r in rows
     ])
     after = dict(db.execute(  # ③ 저장 뒤 재고 (품목 잠금 아래라 다른 요청은 끼어들지 못한다)

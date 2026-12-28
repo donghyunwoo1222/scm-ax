@@ -191,7 +191,7 @@ export default function Page() {
         <InfoTip detail="SKU(공백 제거·대문자)가 이미 있으면 수정, 없으면 새 품목입니다. 빈 칸은 '변경 없음'이라 기존 값이 지워지지 않고, 활성 여부와 기본 공급업체는 바뀌지 않습니다. 파일은 .csv·.xlsx, 5MB·5,000행 이하이고 저장하지 않습니다." />
       </p>
       <p style={S.hint}>
-        이 화면은 품목 정보만 다룹니다. 기초 재고는 <Link href="/receipt-import">품목·입고 가져오기</Link>에서 입고로 입력하세요.
+        이 화면은 품목 정보만 다룹니다. 기초 재고는 <Link href="/receipt-import?opening=1">품목·입고 가져오기</Link>에서 입고로 입력하세요.
       </p>
 
       <div style={S.sectionCard}>
