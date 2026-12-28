@@ -381,3 +381,28 @@ def test_too_many_data_rows_rejected_not_truncated(client, world, existing, sess
         res = rpost(client, path, content, world)
         assert res.status_code == 422 and res.json()["error"]["code"] == "TOO_MANY_ROWS"
     assert stock(session, world["a_company"], "OLD-1") == before
+
+
+# ---------- #466 기초 재고 (직접 입고 RECEIPT + 메모 "기초 재고") ----------
+
+def test_opening_stock_file_leaves_memo(client, world, existing, session):
+    """opening_stock 을 켜면 입고마다 메모 "기초 재고" 가 남고 재고 = 이력 합계. 끄면(기본) 메모는 비어 있다."""
+    login_as(client)
+    content = csv_file(f"{day(0)},OLD-1,,,,500,", f"{day(0)},NEW-1,새것,개,100,30,")  # 기존 품목 500, 새 품목 30
+    assert post(client, "", content, world, opening_stock=True).status_code == 201
+    assert post(client, "", csv_file(f"{day(0)},OLD-1,,,,100,"), world).status_code == 201  # 평소 입고 100
+    moves = session.scalars(select(InventoryMovement).where(
+        InventoryMovement.company_id == world["a_company"].id).order_by(InventoryMovement.id)).all()
+    assert [(m.movement_type, m.quantity, m.memo) for m in moves] == [
+        ("RECEIPT", 500, "기초 재고"), ("RECEIPT", 30, "기초 재고"), ("RECEIPT", 100, None)]
+    assert stock(session, world["a_company"], "OLD-1") == 600 and stock(session, world["a_company"], "NEW-1") == 30
+
+
+@pytest.mark.parametrize(("counted_days_ago", "code", "waits"), [(0, "INSUFFICIENT_DATA", True), (13, "INSUFFICIENT_DATA", True), (14, "NO_SALES_30D", False)])
+def test_opening_stock_date_starts_the_14_days(client, world, existing, counted_days_ago, code, waits):
+    """기초 재고의 입고일이 추천 14일 계산의 시작일이다. 예) 오늘 → 14일 뒤부터, 13일 전 → 내일부터, 14일 전 → 이미 지남(판매가 없어 제외)."""
+    login_as(client)
+    assert post(client, "", csv_file(f"{day(counted_days_ago)},OLD-1,,,,500,"), world, opening_stock=True).status_code == 201
+    row = next(e for e in client.get("/api/v1/recommendations").json()["data"]["excluded"] if e["product_sku"] == "OLD-1")
+    assert row["code"] == code
+    assert row["ready_date"] == (day(counted_days_ago - 14) if waits else None)  # 시작일 + 14일

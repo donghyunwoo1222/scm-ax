@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { SETUP_STEPS, checklistView, hideChecklist, isChecklistHidden, nextStepAfter, showChecklist } from "./setup-checklist.ts";
+import { OPENING_STOCK_MEMO, SETUP_STEPS, checklistView, hideChecklist, isChecklistHidden, nextStepAfter, showChecklist } from "./setup-checklist.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const none = { suppliers: 0, products: 0, receipts: 0, sales: 0 };
@@ -72,6 +72,18 @@ test("체크리스트 버튼의 # 자리를 그 화면이 실제로 처리한다
   for (const s of SETUP_STEPS.filter((x) => x.hash === "#new")) assert.match(page(s.href), /openNewForm\(registration\.current, clearEdit\)/, s.href);
   assert.deepEqual(SETUP_STEPS.filter((x) => x.hash === "#new").map((x) => x.key), ["supplier", "product"]);
   assert.ok(page("/receipts").includes('id="direct-receipt"')); // 입고 버튼은 직접 입고 입력 자리로 간다
+});
+
+test("지금 있는 재고 단계는 메모가 채워진 입고 폼으로 가고, 입고 화면이 두 길을 안내한다 (#466)", () => {
+  const step = SETUP_STEPS.find((s) => s.key === "receipt")!;
+  assert.equal(step.label, "지금 있는 재고 입력");
+  assert.equal(step.href + step.hash, "/receipts?opening=1#direct-receipt");
+  const page = readFileSync(join(here, "../(app)/receipts/page.tsx"), "utf8");
+  assert.match(page, /get\("opening"\) === "1"/); // 주소를 읽어
+  assert.match(page, /initialMemo=\{opening \? OPENING_STOCK_MEMO : ""\}/); // 메모를 채우고
+  assert.match(page, /href="\/receipt-import\?opening=1"/); // 파일로 넣는 길도 잇는다
+  const server = readFileSync(join(here, "../../../backend/app/services/receipt_import.py"), "utf8");
+  assert.ok(server.includes(`OPENING_STOCK_MEMO = "${OPENING_STOCK_MEMO}"`)); // 파일로 넣어도 같은 메모
 });
 
 test("입고 뒤에는 판매가 0건일 때만, 판매 뒤에는 그 판매가 첫 건일 때만 다음 단계를 안내한다 (#465)", () => {

@@ -728,12 +728,14 @@ tbody tr:hover {
   }
 }
 
-details.smooth-details {
+details.smooth-details,
+#direct-receipt {
   scroll-margin-top: var(--page-pad);
 }
 
 @media (max-width: 729px) {
-  details.smooth-details {
+  details.smooth-details,
+  #direct-receipt {
     scroll-margin-top: calc(var(--app-bar-height) + var(--space-md)); /* 모바일 앱바에 가리지 않게 */
   }
 }
