@@ -182,6 +182,7 @@ def list_recommendations(company_id: int, db: Session, today: date, hints: bool 
             excluded.append({"product_id": product.id, "product_sku": product.sku, "product_name": product.name,
                              "color": product.color, "size": product.size, "spec": product.spec, "group_code": product.group_code,
                              "code": result.code, "message": result.message,
+                             "ready_date": result.ready_date,  # 데이터 부족이면 계산 가능한 첫 날, 이력 없음·그 밖의 사유는 null (#464)
                              "current_stock": stock, "unit": product.unit,  # 품절 의심 줄에 현재고를 보여 준다 (#255)
                              # 품절 의심(#255): 판매 없음(NO_SALES_30D)으로 제외됐는데 재고가 0 이하이고 예전에 팔린 적이 있다.
                              # 제외 코드·우선순위는 그대로 두고 표시만 얹는다. 수량은 계산하지 않는다(판매가 없어 지어낼 숫자가 없다).

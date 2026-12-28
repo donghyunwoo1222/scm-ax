@@ -19,7 +19,7 @@ import { STOCK_BADGE, StatusBadge } from "../../lib/status-badge"; // 색 + 글�
 import { useToast } from "../../lib/toast"; // 성공 알림 토스트
 import { InfoTip, Tip } from "../../lib/tip"; // 상태 이유·보조 설명 말풍선
 import { quantityLabel } from "../../lib/po";
-import { shortageText, stockTone } from "../../lib/stock-text"; // 부족 안내 문장, 현재고 색 종류 // 입출고 이력에도 실제 단위를 붙인다.
+import { reasonText, shortageText, stockTone, type StatusReason } from "../../lib/stock-text"; // 판단 불가 이유·부족 안내 문장, 현재고 색 종류 // 입출고 이력에도 실제 단위를 붙인다.
 import { S, bodyRow } from "../../lib/styles"; // 화면 공통 스타일
 import styles from "./page.module.css"; // 휴대폰 카드의 칸 배치
 import { StockTrend } from "./stock-trend"; // 선택한 품목의 30일 마감 재고
@@ -32,7 +32,7 @@ type Stock = Options & {
   stock_value: number | null; // 재고 금액(원, 현재 단가 기준). 단가가 없으면 null
   in_transit: number; // 발주 진행 중(발주함, 미입고) 수량
   status: "SHORTAGE" | "NORMAL" | "UNKNOWN" | null; // 부족·정상·판단 불가 (비활성 품목은 계산하지 않아 null)
-  status_reason: { code: string; message: string } | null; // 판단 불가 이유 (예: 데이터 부족)
+  status_reason: StatusReason | null; // 판단 불가 이유 (예: 데이터 부족, 계산 가능한 첫 날)
 };
 const STATUS_LABEL = { SHORTAGE: "부족", NORMAL: "정상", UNKNOWN: "판단 불가" }; // 상태 코드 → 화면 이름
 // GET /api/v1/inventory-movements 의 한 행
@@ -296,7 +296,7 @@ function InventoryBody({ status, sort, initialQ, initialInactive, historyId, ini
                 {/* 부족 = 가용재고(현재고 + 발주 진행 중) ≤ 재주문점. 이유는 표를 두껍게 하지 않게 말풍선으로 보인다. 비활성은 "-" */}
                 {s.status ? <Tip detail={s.status === "SHORTAGE" && s.reorder_point != null
                   ? `가용재고 ${quantityLabel(s.current_stock + s.in_transit, s.unit)} · 재주문점 ${quantityLabel(Math.round(s.reorder_point * 10) / 10, s.unit)}`
-                  : s.status_reason?.message}>
+                  : s.status_reason ? reasonText(s.status_reason) : undefined}>
                   <StatusBadge kind={STOCK_BADGE[s.status].kind}>{STOCK_BADGE[s.status].label}</StatusBadge>
                 </Tip> : "-"}
                 {s.status === "SHORTAGE" && s.reorder_point != null && <span style={S.sub}>{shortageText(s.status, s.current_stock + s.in_transit, s.reorder_point, s.unit)}</span>}

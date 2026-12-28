@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { previewStock, REASON_CHIPS, shortageText, stockTone } from "./stock-text.ts";
+import { previewStock, readyText, REASON_CHIPS, reasonText, shortageText, stockTone } from "./stock-text.ts";
 
 test("previewStock 표", () => {
   const rows: [string, "IN" | "OUT", number, number, string | null][] = [
@@ -34,6 +34,14 @@ test("shortageText 표", () => {
     ["큰 수", "SHORTAGE", 0, 1234567, "재주문점보다 1,234,567개 모자라요"],
   ];
   for (const [name, status, avail, rp, want] of rows) assert.equal(shortageText(status, avail, rp), want, name);
+});
+
+test("readyText·reasonText: 데이터 부족에만 계산 가능 날짜", () => {
+  assert.equal(readyText("2027-01-06"), "1월 6일부터 계산돼요");
+  assert.equal(readyText("2027-01-06", 3), "가장 빠른 품목은 1월 6일부터 계산돼요");
+  assert.equal(readyText(null, 3), "입출고를 기록하면 14일 뒤부터 계산돼요"); // 이력 없음
+  assert.equal(reasonText({ code: "INSUFFICIENT_DATA", message: "데이터 부족", ready_date: "2027-01-06" }), "데이터 부족 · 1월 6일부터 계산돼요");
+  assert.equal(reasonText({ code: "NO_SALES_30D", message: "최근 30일 판매 없음", ready_date: null }), "최근 30일 판매 없음"); // 기존 표시 그대로
 });
 
 test("stockTone 표", () => {
