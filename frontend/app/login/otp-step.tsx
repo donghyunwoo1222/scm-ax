@@ -10,7 +10,7 @@ import { S } from "../lib/styles"; // 화면 공통 스타일
 // 서버가 "코드 단계로 가라" 고 알려 주는 응답 (login·resend 공통, backend login_otp.challenge_out)
 export type Challenge = {
   otp_required: true; // 이 응답이면 항상 true (직원·유예 중 관리자의 로그인 응답에는 이 칸이 없다)
-  code_sent: boolean; // false = 60초 안에 다시 로그인해 새 메일을 보내지 않았다
+  code_sent: boolean; // false = 60초 안이거나 1시간 한도라 새 메일을 보내지 않았다
   message: string; // 화면에 그대로 보여 줄 안내
   expires_in: number; // 코드가 몇 초 더 유효한지
   resend_after: number; // 몇 초 뒤 재발송할 수 있는지
@@ -56,7 +56,7 @@ export function OtpStep({ challenge, onSuccess, onRestart }: {
     } catch (e) {
       if (!(e instanceof ApiError)) setError("요청을 처리하지 못했습니다.");
       else if (RESTART_CODES.includes(e.code)) { onRestart(e.message); return; } // 이 컴포넌트는 곧 사라진다 (잠금은 새로 열릴 때 다시 초기화된다)
-      else if (e.code === "OTP_RESEND_WAIT") { // 재발송이 너무 이르다: 서버가 알려 준 초로 카운트다운을 다시 맞춘다
+      else if (e.code === "OTP_RESEND_WAIT" || e.code === "OTP_MAIL_LIMIT") { // 재발송이 너무 이르거나 1시간 한도를 다 썼다: 서버가 알려 준 초로 카운트다운을 다시 맞춘다
         const wait = (e.details as { retry_after?: number } | null)?.retry_after;
         if (typeof wait === "number") { setDeadline(Date.now() + wait * 1000); setNow(Date.now()); }
         setError(e.message);
@@ -100,7 +100,8 @@ export function OtpStep({ challenge, onSuccess, onRestart }: {
     <form className="field-form field-stack" onSubmit={submit} style={S.formStack}>
       {/* 안내·카운트다운은 aria-live 영역: 바뀌면 화면 낭독기가 읽는다 */}
       <p role="status" aria-live="polite" style={S.hint}>
-        {info}{remaining > 0 ? " 코드를 다시 받으려면 잠시 기다려 주세요." : " 코드를 다시 받을 수 있습니다."}
+        {info}{remaining > 60 ? " 새 코드는 아래 표시된 시간이 지난 뒤 다시 로그인해 받을 수 있습니다." // 1시간 한도: 이 단계의 임시 토큰(30분)이 먼저 끝날 수 있어 로그인부터 안내한다
+          : remaining > 0 ? " 코드를 다시 받으려면 잠시 기다려 주세요." : " 코드를 다시 받을 수 있습니다."}
       </p>
       {/* 오류는 즉시 읽히도록 role="alert" (기존 로그인 오류와 같다) */}
       {error && <p role="alert" style={S.loginAlert}><span>{error}</span></p>}
@@ -111,7 +112,7 @@ export function OtpStep({ challenge, onSuccess, onRestart }: {
       </Field>
       <button type="submit" disabled={busy || code.length !== 6} style={S.loginSubmit}>{busy ? "확인 중…" : "확인"}</button>
       <button type="button" onClick={resend} disabled={busy || remaining > 0} style={S.loginSubmit}>
-        {remaining > 0 ? `코드 다시 받기 (${remaining}초)` : "코드 다시 받기"}
+        {remaining > 0 ? `코드 다시 받기 (${remaining > 60 ? `약 ${Math.ceil(remaining / 60)}분` : `${remaining}초`})` : "코드 다시 받기"}
       </button>
       <button type="button" onClick={cancel} style={S.loginSubmit}>처음으로</button>
     </form>

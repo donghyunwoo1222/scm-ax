@@ -5,8 +5,8 @@ from typing import Literal  # 정해진 값 중 하나
 
 from pydantic import BaseModel, ConfigDict  # 모양 정의, ORM 객체에서 읽기 설정
 
-from app.schemas.auth import (  # 이메일 정리(공백 제거·소문자), 이름 길이 규칙 (#22 와 같은 것)
-    Email,
+from app.schemas.auth import (  # 새 계정 이메일 검사(주소 하나만), 이름 길이 규칙 (#22 와 같은 것)
+    NewEmail,
     Text,
 )
 
@@ -15,7 +15,7 @@ Role = Literal["ADMIN", "STAFF"]  # 역할은 둘 중 하나 (그 밖의 값은 
 
 class UserCreate(BaseModel):
     name: Text  # 이름
-    email: Email  # 로그인 이메일
+    email: NewEmail  # 로그인 이메일
     password: str  # 임시 비밀번호 (길이 규칙은 validate_password 한 곳에서)
     role: Role  # 역할 (기본값 없이 꼭 고르게 한다)
 

@@ -63,8 +63,15 @@ def me_out(db: Session, user: User, otp_notice: str | None = None) -> dict:
     return {"data": me.model_dump()}  # 성공 응답 모양
 
 
+@router.get("/signup-status")  # 회사 가입을 받는 중인지 (로그인 전 누구나, 읽기만, #171)
+def signup_status(response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"  # 스위치를 바꾸면 바로 보이게 저장하지 않는다
+    return {"data": {"open": auth_service.signup_open()}}  # 참·거짓만: 어떤 설정이 빠졌는지는 내보내지 않는다
+
+
 @router.post("/companies", status_code=201)  # 회사 가입 (로그인 전 누구나)
 def sign_up(data: CompanySignup, request: Request, db: DB) -> dict:
+    auth_service.ensure_signup_open()  # 닫혀 있으면 503 (화면을 거치지 않은 요청도 막는다)
     signup_limit.check_signup(request, db)  # 비밀번호 해시·회사 생성 전에 시도 횟수를 확정한다.
     admin = auth_service.create_company(db, data)  # 회사 + 첫 관리자 생성
     return me_out(db, admin)  # 만든 관리자 정보

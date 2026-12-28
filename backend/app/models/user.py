@@ -25,6 +25,7 @@ class User(CompanyMixin, Base):
     password_hash: Mapped[str]  # 비밀번호 해시 (원문은 저장하지 않는다)
     role: Mapped[str]  # ADMIN(관리자) 또는 STAFF(담당자)
     must_change_password: Mapped[bool] = mapped_column(server_default=false())  # 참이면 비밀번호를 바꾸기 전에는 다른 기능을 못 쓴다 (관리자가 만든 임시 비밀번호, #169)
+    must_verify_email: Mapped[bool] = mapped_column(server_default=false())  # 참이면 메일 인증코드를 맞힌 적이 없는 가입 계정: 비상 스위치·유예와 관계없이 코드를 요구한다 (#171)
     reset_token_hash: Mapped[str | None] = mapped_column(index=True)  # 재설정 링크 토큰의 해시 (원본은 저장하지 않는다, #170). 사용하면 비우고 새로 요청하면 덮어쓴다
     reset_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # 링크 만료 시각
     # 관리자 로그인 메일 인증코드(#179). 사용자당 살아 있는 코드는 하나뿐이고, 새로 보내면 덮어써 이전 코드는 무효가 된다

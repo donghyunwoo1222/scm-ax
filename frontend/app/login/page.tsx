@@ -55,6 +55,7 @@ export default function LoginPage() {
   const [capsOn, setCapsOn] = useState(false); // Caps Lock 이 켜져 있는지
   const [challenge, setChallenge] = useState<Challenge | null>(null); // 값이 있으면 비밀번호 단계를 통과해 메일 인증코드 단계 중 (새로고침하면 사라져 처음 단계로 돌아간다)
   const [restarted, setRestarted] = useState(false); // 코드 단계에서 돌아왔으면 비밀번호 칸에 포커스를 준다
+  const [signupOpen, setSignupOpen] = useState(false); // 회사 가입을 받는 중인지 (서버가 열려 있다고 할 때만 링크를 보인다, #171)
   const busyRef = useRef(false); // 상태 갱신 전에 연달아 들어오는 제출을 막는 즉시 표시
   const passwordRef = useRef<HTMLInputElement>(null); // 실패 후 비밀번호 칸에 포커스를 주려고 잡아 둔다
 
@@ -63,6 +64,10 @@ export default function LoginPage() {
     api("/me", { redirectOn401: false }).then(() => router.replace(nextTarget())).catch(() => {});
   }, [router]);
 
+  useEffect(() => {
+    api<{ open: boolean }>("/signup-status", { redirectOn401: false }).then((status) => setSignupOpen(status.open)).catch(() => {}); // 확인하지 못하면 링크 없이 로그인만 쓴다
+  }, []);
+
   // 키를 누르거나 뗄 때마다 Caps Lock 상태를 확인한다
   function checkCaps(event: KeyboardEvent<HTMLInputElement>) {
     setCapsOn(event.getModifierState("CapsLock")); // 브라우저가 알려 주는 Caps Lock 켜짐 여부
@@ -70,6 +75,7 @@ export default function LoginPage() {
 
   // 로그인이 끝났을 때: 유예 안내가 있으면 레이아웃 배너가 읽도록 남기고 검사한 next(없으면 대시보드)로 간다
   function finish(me: Me) {
+    setChallenge(null); // 로그아웃 뒤 로그인 화면이 다시 열릴 때(Next.js 가 상태를 보관한다) 이미 쓴 코드 단계가 남지 않게 비운다
     try {
       if (me.otp_notice) window.sessionStorage.setItem(NOTICE_KEY, me.otp_notice); // 날짜 문장뿐이다 (코드·토큰·이메일은 저장하지 않는다)
     } catch { /* 저장소를 못 쓰면(비공개 창 등) 안내만 생략한다 */ }
@@ -158,7 +164,9 @@ export default function LoginPage() {
           </form>
           <p style={{ ...S.hint, fontSize: "var(--text-xs)", marginTop: "var(--space-md)" }}><Link href="/forgot-password">비밀번호를 잊으셨나요?</Link></p>
           {/* 비밀번호 재설정 메일 요청 화면으로 */}
-          <p style={{ ...S.hint, fontSize: "var(--text-xs)", marginTop: "var(--space-md)" }}>계정은 회사 관리자가 만들어 줍니다.</p>
+          {signupOpen && <p style={{ marginTop: "var(--space-md)" }}>처음 쓰는 회사인가요? <Link href="/signup">회사 새로 만들기</Link></p>}
+          {/* 가입이 닫혀 있으면(메일 미설정 등) 링크를 숨긴다 */}
+          <p style={{ ...S.hint, fontSize: "var(--text-xs)", marginTop: "var(--space-md)" }}>직원 계정은 회사 관리자가 만들어 줍니다.</p>
           </>
           )}
         </div>

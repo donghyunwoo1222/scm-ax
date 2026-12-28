@@ -5,11 +5,24 @@ from sqlalchemy.exc import IntegrityError  # 제약 위반 오류
 from sqlalchemy.orm import Session  # DB 세션 타입
 
 from app.auth.security import hash_password, validate_password, verify_password  # 비밀번호 도구
+from app.config import settings  # 가입 스위치, 관리자 인증코드 스위치
 from app.errors import AppError  # 공통 오류
 from app.models import Company, User  # 회사, 사용자 표
 from app.schemas.auth import CompanySignup  # 가입 요청 모양
+from app.services import po_mail  # 메일 설정이 준비됐는지
 
 LOGIN_FAILED = "이메일 또는 비밀번호가 올바르지 않습니다."  # 어느 쪽이 틀렸는지 알려주지 않는다
+
+
+def signup_open() -> bool:
+    """공개 가입을 받는가(#171): 가입 스위치 + 관리자 인증코드 + 메일 설정. 하나라도 빠지면 새 관리자가 로그인할 수 없거나 이메일 확인 없이 들어온다."""
+    return settings.signup_enabled and settings.admin_otp_enabled and po_mail.mail_ready()
+
+
+def ensure_signup_open() -> None:
+    """가입이 닫혀 있으면 503. 무엇이 빠졌는지는 알려 주지 않는다."""
+    if not signup_open():
+        raise AppError(503, "SIGNUP_CLOSED", "지금은 새 회사 가입을 받지 않습니다.")
 
 
 def create_company(db: Session, data: CompanySignup) -> User:
@@ -24,6 +37,7 @@ def create_company(db: Session, data: CompanySignup) -> User:
         email=data.email,  # 소문자로 정리된 이메일
         password_hash=hash_password(data.password),  # 원문 대신 해시만 저장
         role="ADMIN",  # 첫 계정은 관리자
+        must_verify_email=True,  # 첫 로그인의 메일 인증코드를 맞혀야 풀린다 (#171)
     )
     db.add(admin)  # 세션에 올림
     commit_new_user(db)  # 회사 + 관리자를 함께 확정 (이메일 중복이면 둘 다 취소 후 409)

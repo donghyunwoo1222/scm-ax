@@ -1,8 +1,12 @@
 """회사 가입·로그인·내 정보의 요청·응답 모양."""
 
-from typing import Annotated  # 타입에 검사를 덧붙이는 도구
+import re  # 이메일 모양 검사
+from typing import Annotated, Literal  # 타입에 검사를 덧붙이는 도구, 허용값을 정해 두는 타입
 
 from pydantic import AfterValidator, BaseModel, Field  # 검사 도구, 모양 정의
+
+# 새로 만드는 주소는 하나만 허용한다: 쉼표·공백·꺾쇠가 섞이면 메일 하나가 여러 사람에게 가서 인증코드를 엉뚱한 사람이 받을 수 있다 (#171)
+EMAIL_SHAPE = re.compile(r"[a-z0-9.!#$%&'*+/^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)*")
 
 
 def normalize_email(value: str) -> str:
@@ -13,15 +17,24 @@ def normalize_email(value: str) -> str:
     return value
 
 
-Email = Annotated[str, AfterValidator(normalize_email)]  # 이메일 칸 공통 타입
+def check_new_email(value: str) -> str:
+    """계정을 새로 만들 때만 거는 엄격한 검사. 로그인·재설정에 걸면 예전 규칙으로 만든 계정(예: a=b@example.com)이 막힌다."""
+    if not EMAIL_SHAPE.fullmatch(value):  # 전체가 주소 하나의 모양이어야 한다
+        raise ValueError("이메일 형식이 아닙니다.")
+    return value
+
+
+Email = Annotated[str, AfterValidator(normalize_email)]  # 이미 있는 계정을 찾는 이메일 칸 (로그인·재설정)
+NewEmail = Annotated[Email, AfterValidator(check_new_email)]  # 새 계정의 이메일 칸 (회사 가입·직원 생성): 정리한 뒤 엄격한 검사
 Text = Annotated[str, Field(min_length=1, max_length=100)]  # 이름류: 1~100자
 
 
 class CompanySignup(BaseModel):
     company_name: Text  # 회사명
     admin_name: Text  # 첫 관리자 이름
-    email: Email  # 첫 관리자 로그인 이메일
+    email: NewEmail  # 첫 관리자 로그인 이메일
     password: str  # 비밀번호 (길이 규칙은 auth/security.validate_password 한 곳에서 검사)
+    terms_agreed: Literal[True]  # 가입 안내 동의(#171). true 가 아니면 422. 가입에 필수라 동의 시각 = 회사 생성 시각
 
 
 class LoginRequest(BaseModel):

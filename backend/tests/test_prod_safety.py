@@ -28,11 +28,16 @@ def test_all_good_has_no_problems():
     ({"smtp_security": "none"}, "SMTP_SECURITY"),
     ({"app_base_url": ""}, "APP_BASE_URL"),
     ({"app_base_url": "http://scm.example.com"}, "APP_BASE_URL"),
+    ({"signup_enabled": True}, "SIGNUP_RATE_LIMIT_ENABLED"),  # 횟수 제한 없이 가입 열기 (#171)
     ({"database_url": "postgresql+psycopg://scm:scm_local_pw@db:5432/scm"}, "DATABASE_URL"),
 ])
 def test_each_violation_is_reported(over, word):
     problems = validate_production_settings(make(**over))
     assert len(problems) == 1 and word in problems[0]
+
+
+def test_signup_with_rate_limit_is_allowed():
+    assert validate_production_settings(make(signup_enabled=True, signup_rate_limit_enabled=True)) == []
 
 
 def test_otp_off_skips_smtp_rules():

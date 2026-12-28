@@ -13,6 +13,7 @@ from email.message import EmailMessage  # 보낼 메일 한 통
 import jwt  # 임시 토큰 오류 종류
 from sqlalchemy.orm import Session  # DB 세션 타입
 
+from app.auth import lockout  # 미확인 계정의 인증 메일 수 제한
 from app.auth.security import (  # 코드 해시·임시 토큰
     decode_otp_token,
     hash_otp_code,
@@ -39,7 +40,13 @@ def warn_if_disabled() -> None:
 
 
 def needs_otp(user: User, at: datetime) -> bool:
-    """이번 로그인에 코드가 필요한가: 스위치 켜짐 + 관리자 + 유예가 없거나 끝남. 직원은 항상 아니다."""
+    """이번 로그인에 코드가 필요한가: 스위치 켜짐 + 관리자 + 유예가 없거나 끝남. 직원은 항상 아니다.
+
+    이메일을 한 번도 확인하지 않은 가입 계정은 비상 스위치·유예와 관계없이 항상 필요하다(#171).
+    남의 이메일로 가입해 둔 사람이 메일 장애 때 비밀번호만으로 들어오는 것을 막는다.
+    """
+    if user.must_verify_email:
+        return True
     in_grace = user.otp_grace_until is not None and user.otp_grace_until > at
     return settings.admin_otp_enabled and user.role == "ADMIN" and not in_grace
 
@@ -73,11 +80,21 @@ def _new_code(db: Session, user: User, at: datetime) -> str:
 
 
 def start(db: Session, user: User, at: datetime) -> str | None:
-    """비밀번호 통과 직후. 새 코드 원문을 돌려주거나, 60초 안에 이미 보냈으면 None(새 메일 없음, 기존 코드 유지)."""
+    """비밀번호 통과 직후. 새 코드 원문을 돌려주거나, 60초 안에 이미 보냈으면 None(새 메일 없음, 기존 코드 유지).
+
+    이메일 확인 전 계정이 1시간 5통을 다 썼어도 마지막 코드가 살아 있으면 None 이다: 코드 입력 단계로는 보내 준다(#171).
+    틀린 횟수는 그대로 두므로 다시 로그인해도 코드를 추측할 기회가 늘지 않는다.
+    """
     user = lock_user(db, user.id)
     if user.otp_sent_at and at - user.otp_sent_at < timedelta(seconds=RESEND_SECONDS):
         db.commit()  # 잠금만 풀고 그대로 둔다
         return None
+    if user.must_verify_email:
+        alive = user.otp_code_hash is not None and at - user.otp_sent_at < timedelta(minutes=CODE_MINUTES)  # 아직 쓸 수 있는 코드가 있나
+        if alive and lockout.verify_mail_wait(user.email, at):  # 메일은 더 못 보내지만 받은 코드는 쓸 수 있다
+            db.commit()  # 잠금만 풀고 그대로 둔다
+            return None
+        lockout.allow_verify_mail(user.email, at)  # 확인 안 된 주소로는 1시간 5통까지 (넘으면 429)
     user.otp_attempts = 0  # 새 로그인 = 새 코드, 틀린 횟수·재발송 횟수도 새로
     user.otp_resends = 0
     return _new_code(db, user, at)
@@ -104,6 +121,7 @@ def verify(db: Session, user: User, code: str, at: datetime) -> None:
     if hmac.compare_digest(user.otp_code_hash, hash_otp_code(user.id, code)):
         user.otp_code_hash = None  # 한 번 쓰면 폐기
         user.otp_attempts = user.otp_resends = 0
+        user.must_verify_email = False  # 메일함 주인임을 확인했다 (#171)
         db.commit()
         return
     user.otp_attempts += 1
@@ -125,6 +143,8 @@ def resend(db: Session, user: User, at: datetime) -> str:
         raise AppError(429, "OTP_RESEND_WAIT", f"{wait}초 뒤에 다시 받을 수 있습니다.", {"retry_after": wait})
     if user.otp_resends >= MAX_RESENDS:
         raise AppError(429, "TOO_MANY_ATTEMPTS", f"재발송은 {MAX_RESENDS}번까지입니다. 이메일과 비밀번호로 다시 로그인해 주세요.")
+    if user.must_verify_email:
+        lockout.allow_verify_mail(user.email, at)  # 로그인 때 보낸 메일과 합쳐 센다
     user.otp_resends += 1
     return _new_code(db, user, at)
 
@@ -132,13 +152,14 @@ def resend(db: Session, user: User, at: datetime) -> str:
 def challenge_out(user: User, at: datetime, sent: bool) -> dict:
     """코드 단계 응답. 코드·토큰·이메일은 넣지 않는다."""
     elapsed = (at - user.otp_sent_at).total_seconds()
+    mail_wait = lockout.verify_mail_wait(user.email, at) if user.must_verify_email else 0  # 1시간 5통을 다 썼으면 풀릴 때까지 남은 초
     return {
         "otp_required": True,
-        "code_sent": sent,  # false = 60초 안에 다시 로그인해 새 메일을 보내지 않았다
+        "code_sent": sent,  # false = 60초 안이거나 1시간 한도라 새 메일을 보내지 않았다
         "message": ("인증코드를 이메일로 보냈습니다. 10분 안에 입력해 주세요." if sent
-                    else "방금 보낸 인증코드가 아직 유효합니다. 받은 메일의 코드를 입력해 주세요."),
+                    else "새 메일은 보내지 않았습니다. 마지막으로 받은 인증코드를 입력해 주세요. 받은 뒤 10분까지 쓸 수 있습니다."),
         "expires_in": max(0, int(CODE_MINUTES * 60 - elapsed)),  # 코드가 몇 초 더 유효한지
-        "resend_after": max(0, int(RESEND_SECONDS - elapsed)),  # 몇 초 뒤 재발송 가능한지
+        "resend_after": max(0, int(RESEND_SECONDS - elapsed), mail_wait),  # 몇 초 뒤 재발송 가능한지
     }
 
 
