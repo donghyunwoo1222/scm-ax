@@ -76,6 +76,25 @@ def list_products(
     return paginate(db, stmt, page)  # 한 쪽 + meta
 
 
+OPTION_VALUE_LIMIT = 200  # 제안할 값의 칸별 최대 개수. shortcut: 덜 쓴 값은 빠진다. 값이 200가지를 넘는 회사가 생기면 검색 방식으로 바꾼다
+
+
+def option_values(company_id: int, db: Session) -> dict[str, list[str]]:
+    """등록·수정 폼의 옵션 4칸에 제안할, 우리 회사 활성 품목이 이미 쓴 값 (#271). 많이 쓴 순, 개수가 같으면 글자 순.
+
+    예) 검정 12개·네이비 3개 → {"color": ["검정", "네이비"], ...}. 비활성 품목의 값은 옛 표기가 다시 퍼지지 않게 뺀다.
+    """
+    values = {}
+    for field in ("color", "size", "spec", "group_code"):
+        column = getattr(Product, field)
+        values[field] = list(db.scalars(
+            select(column)
+            .where(Product.company_id == company_id, Product.is_active.is_(True), func.trim(column) != "")  # 빈 값(NULL 포함)은 제안하지 않는다
+            .group_by(column).order_by(func.count().desc(), column).limit(OPTION_VALUE_LIMIT)
+        ))
+    return values
+
+
 def suppliers_of(company_id: int, db: Session, products: list[Product]) -> dict[int, Supplier]:
     """품목들의 기본 공급업체를 한 번의 조회로 가져온다 (품목마다 따로 묻지 않도록)."""
     ids = {p.default_supplier_id for p in products}  # 필요한 공급업체 id 모음

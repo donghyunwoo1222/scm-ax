@@ -27,6 +27,10 @@ type SupplierOption = { id: number; name: string; lead_time_days: number; is_act
 const EMPTY = { sku: "", name: "", unit: "", color: "", size: "", spec: "", group_code: "", unit_cost: "", safety_stock: "0", default_supplier_id: "", boxed: false, units_per_box: "", box_unit_cost: "", order_unit: "", min_order_units: "" }; // boxed: "박스 단위로 사나요?"의 답 (서버에는 보내지 않는다)
 type Form = typeof EMPTY;
 
+// 이미 쓰인 값을 제안하는 옵션 칸 (#271)
+const OPTION_FIELDS = ["color", "size", "spec", "group_code"] as const;
+type OptionValues = Record<(typeof OPTION_FIELDS)[number], string[]>;
+
 // 오류 details 의 칸 이름 → 화면 이름
 const LABELS = { sku: "SKU", name: "품목명", unit: "재고 단위", color: "색상", size: "사이즈", spec: "규격", group_code: "그룹 코드", unit_cost: "재고 단위 단가", safety_stock: "안전재고", default_supplier_id: "기본 공급업체", units_per_box: "한 박스에 몇 개", box_unit_cost: "한 박스 가격", order_unit: "발주단위 이름", min_order_units: "최소 주문량" };
 
@@ -94,6 +98,12 @@ function ProductsPage() {
     loadSuppliers().catch((e) => { if (active) setError(e); }); // 공급업체를 못 불러오면 기존 오류 영역에 표시한다
     return () => { active = false; }; // 화면을 닫으면 남은 요청 결과를 무시한다
   }, []);
+
+  const [optionValues, setOptionValues] = useState<OptionValues | null>(null); // 옵션 칸에 제안할, 우리 회사가 이미 쓴 값
+  // 폼을 펼칠 때 한 번만 받고 글자를 치는 동안은 브라우저가 거른다(요청 0번). 등록하면 폼이 접히므로 다시 펼칠 때 새 값도 들어온다
+  function loadOptionValues() {
+    api<OptionValues>("/products/option-values").then(setOptionValues).catch(() => {}); // 제안은 도움말이라 못 받아도 직접 입력하면 된다
+  }
 
   const clearEdit = useEffectEvent(() => { if (editing) reset(); }); // 새로 적던 내용은 두고, 수정 중이었을 때만 비운다
   useEffect(() => openNewForm(registration.current, clearEdit), []); // "시작하기"에서 왔으면 등록 폼을 펼친 채로 연다
@@ -208,17 +218,23 @@ function ProductsPage() {
       </div>
 
       {createdSku && <p role="status" style={S.ok}>품목을 등록했습니다. (SKU {createdSku}) <Link href="/receipts#direct-receipt">입고 등록으로 이동</Link></p>}
-      <details ref={registration} className="smooth-details" style={S.sectionCard}>
+      <details ref={registration} className="smooth-details" style={S.sectionCard} onToggle={(e) => { if (e.currentTarget.open) loadOptionValues(); }}>
       <summary>{editing ? `${editing.name} 수정` : "품목 등록"}</summary>
       {!editing && activeSuppliers.length === 0 && <p>기본 공급업체가 필요합니다. <Link href={`/suppliers${NEW_FORM_HASH}`}>공급업체 등록</Link></p>}
       <form className="form-compact field-form" onSubmit={(e) => { e.preventDefault(); run(() => save(e)); }} style={S.formGrid}>
         {/* 등록·수정 폼. 모바일에서는 짧은 항목을 두 칸씩 묶고, 설명이 든 긴 라벨은 잘리지 않게 한 줄을 다 쓴다 */}
         <Field label={editing ? "SKU (품목 코드)*" : "SKU (품목 코드, 비우면 자동)"} className="fld-sku"><input value={form.sku} onChange={(e) => set("sku", e.target.value)} /></Field>
         <Field label="품목명*" className="fld-name"><input value={form.name} onChange={(e) => set("name", e.target.value)} /></Field>
-        <Field label="색상" className="field-half fld-opt"><input value={form.color} onChange={(e) => set("color", e.target.value)} maxLength={50} placeholder="검정" /></Field>
-        <Field label="사이즈" className="field-half fld-opt"><input value={form.size} onChange={(e) => set("size", e.target.value)} maxLength={50} placeholder="M" /></Field>
-        <Field label="규격" className="field-half fld-opt"><input value={form.spec} onChange={(e) => set("spec", e.target.value)} maxLength={50} placeholder="2L, 30롤" /></Field>
-        <Field label="그룹 코드" className="field-half fld-opt"><input value={form.group_code} onChange={(e) => set("group_code", e.target.value)} maxLength={50} placeholder="TS-BASIC" /></Field>
+        <Field label="색상" className="field-half fld-opt"><input value={form.color} onChange={(e) => set("color", e.target.value)} maxLength={50} placeholder="검정" list="product-color-values" /></Field>
+        <Field label="사이즈" className="field-half fld-opt"><input value={form.size} onChange={(e) => set("size", e.target.value)} maxLength={50} placeholder="M" list="product-size-values" /></Field>
+        <Field label="규격" className="field-half fld-opt"><input value={form.spec} onChange={(e) => set("spec", e.target.value)} maxLength={50} placeholder="2L, 30롤" list="product-spec-values" /></Field>
+        <Field label="그룹 코드" className="field-half fld-opt"><input value={form.group_code} onChange={(e) => set("group_code", e.target.value)} maxLength={50} placeholder="TS-BASIC" list="product-group_code-values" /></Field>
+        {/* 이미 쓴 값을 칸 아래에 제안한다. 목록에 없는 새 값도 그대로 입력된다 */}
+        {OPTION_FIELDS.map((field) => (
+          <datalist key={field} id={`product-${field}-values`}>
+            {optionValues?.[field].map((value) => <option key={value} value={value} />)}
+          </datalist>
+        ))}
         {/* 옵션 4칸은 모두 선택. 같은 상품의 색·사이즈·규격마다 SKU 를 따로 만들고 그룹 코드로 묶는다 */}
         <Field label="재고 단위*" className="field-half fld-unit"><input value={form.unit} onChange={(e) => set("unit", e.target.value)} placeholder="개, 병" /></Field>
         <Field label="재고 단위 단가(원)*" short="단가(원)*" className="field-half fld-cost"><input type="number" inputMode="numeric" value={form.unit_cost} onChange={(e) => set("unit_cost", e.target.value)} /></Field>

@@ -73,6 +73,11 @@ def export_products(
     return export.products(user, db, fmt, include_inactive, q, default_supplier_id, group_code)  # 회사는 토큰에서
 
 
+@router.get("/option-values")  # 옵션 입력 제안 (#271). 이것도 /{product_id} 보다 먼저 선언한다
+def option_values(user: CurrentUser, db: DB) -> dict:
+    return {"data": products_service.option_values(user.company_id, db)}  # 회사는 토큰에서
+
+
 @router.post("", status_code=201)  # 등록
 def create_product(data: ProductCreate, user: CurrentUser, db: DB) -> dict:
     return one(user, db, products_service.create_product(user.company_id, db, data))  # SKU 중복 409, 공급업체 404·409
