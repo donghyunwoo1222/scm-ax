@@ -3,10 +3,11 @@
 
 export type TourTerm = { name: string; text: string }; // 용어 한 줄 풀이
 export type TourStep = { target: string; title: string; body: string; terms?: TourTerm[] }; // target = 화면의 data-tour 값
-export type Tour = { key: string; path: string; name: string; steps: TourStep[] };
+export type Tour = { key: string; path: string; name: string; steps: TourStep[]; afterSetup?: boolean }; // afterSetup = 시작하기를 끝낸 뒤에만 자동으로 연다 (#465)
 
 // 문장을 크게 바꾸면 키 끝의 v1 을 v2 로 올려 한 번 더 보이게 한다 (tourStorageKey)
 export const TOUR_OPEN_EVENT = "scm:open-tour"; // 화면 안내 버튼·챗봇이 보내고 안내 카드가 듣는 창 이벤트
+export const SETUP_DONE_EVENT = "scm:setup-done"; // 대시보드가 시작하기 4단계가 끝난 회사임을 확인하면 보내는 창 이벤트
 
 // 용어 풀이는 CLAUDE.md 5장의 공식과 같은 말이다 (숫자를 바꾸면 이 문장도 함께 고친다)
 const AVAILABLE: TourTerm = { name: "가용재고", text: "현재고 + 들어오는 중인 발주 수량" };
@@ -14,7 +15,7 @@ const REORDER: TourTerm = { name: "재주문점", text: "가용재고가 이 아
 
 export const TOURS: Tour[] = [
   {
-    key: "dashboard", path: "/dashboard", name: "대시보드",
+    key: "dashboard", path: "/dashboard", name: "대시보드", afterSetup: true,
     steps: [
       { target: "dashboard-todo", title: "오늘 할 일",
         body: "가장 먼저 할 일 하나를 크게, 나머지는 순서대로 보여 줘요. 버튼을 누르면 그 일을 하는 화면으로 가요." },

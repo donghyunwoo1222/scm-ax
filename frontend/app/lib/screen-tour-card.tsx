@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation"; // 지금 화면 주소
 import { KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
 import styles from "./screen-tour.module.css";
-import { CHAT_FAB_TARGET, CLOSED, TOUR_OPEN_EVENT, highlightsChatFab, keyToAction, markSeen, shouldAutoOpen, tourForPath, tourReducer, type TourAction, type TourState } from "./screen-tour";
+import { CHAT_FAB_TARGET, CLOSED, SETUP_DONE_EVENT, TOUR_OPEN_EVENT, highlightsChatFab, keyToAction, markSeen, shouldAutoOpen, tourForPath, tourReducer, type TourAction, type TourState } from "./screen-tour";
 
 // 저장소를 못 쓰면(비공개 창 등) null: 자동으로 열지 않고 기록도 건너뛴다
 function storage(): Storage | null {
@@ -44,6 +44,7 @@ export function ChatTourLink({ onOpen }: { onOpen: () => void }) {
 export function ScreenTour() {
   const tour = tourForPath(usePathname());
   const key = tour?.key;
+  const afterSetup = tour?.afterSetup ?? false; // 시작하기가 끝난 것을 확인한 뒤에만 자동으로 여는 화면(대시보드)
   const total = tour?.steps.length ?? 0;
   const [state, setState] = useState<TourState>(CLOSED);
   const [atTop, setAtTop] = useState(false); // 대상이 화면 아래쪽이면 카드를 위로 올려 가리지 않게
@@ -73,9 +74,17 @@ export function ScreenTour() {
     if (!key) return;
     const onOpen = () => setState({ open: true, step: 0 });
     window.addEventListener(TOUR_OPEN_EVENT, onOpen);
-    if (shouldAutoOpen(storage(), key)) window.dispatchEvent(new Event(TOUR_OPEN_EVENT));
-    return () => window.removeEventListener(TOUR_OPEN_EVENT, onOpen);
-  }, [key]);
+    const autoOpen = () => {
+      if (document.querySelector("[data-tour-active]")) return; // 사용자가 버튼으로 먼저 열어 보는 중이면 1단계로 되돌리지 않는다
+      if (shouldAutoOpen(storage(), key)) window.dispatchEvent(new Event(TOUR_OPEN_EVENT));
+    };
+    if (afterSetup) window.addEventListener(SETUP_DONE_EVENT, autoOpen); // 대시보드: 끝났다는 소식이 올 때까지 기다린다 (못 불러오면 열지 않는다)
+    else autoOpen();
+    return () => {
+      window.removeEventListener(TOUR_OPEN_EVENT, onOpen);
+      window.removeEventListener(SETUP_DONE_EVENT, autoOpen);
+    };
+  }, [key, afterSetup]);
 
   // 열리면 "다음" 버튼으로 포커스
   useEffect(() => {

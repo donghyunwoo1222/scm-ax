@@ -1,7 +1,7 @@
 "use client"; // 목록·폼을 다루는 화면이라 브라우저에서 실행
 
 import Link from "next/link"; // 공급업체 상세 화면 링크
-import { FormEvent, useEffect, useRef, useState } from "react"; // 폼 제출, 처음 한 번 실행(?edit= 읽기), 상태
+import { FormEvent, useEffect, useEffectEvent, useRef, useState } from "react"; // 폼 제출, 처음 한 번 실행(?edit= 읽기), 상태
 
 import { api } from "../../lib/api"; // 공통 API 호출 함수
 import { Field } from "../../lib/field"; // 모바일에서 라벨이 테두리에 걸리는 입력 항목
@@ -13,6 +13,8 @@ import { InfoTip } from "../../lib/tip"; // 보조 설명 말풍선
 import { FX_ENABLED } from "../../lib/config"; // 외화 화면 스위치 (기본 꺼짐)
 import { supplierBody } from "../../lib/supplier-body"; // 폼 값 → 본문
 import { CURRENCIES, CURRENCY_CODES, FREIGHT_TERMS, isCurrency, MAX_SPECIAL_TERMS } from "../../lib/po-fx"; // 기본 통화·운송비 조건 목록 (#267)
+import { openNewForm } from "../../lib/new-form"; // 주소가 #new 면 등록 폼을 펼친다 (#465)
+import { NEW_FORM_HASH } from "../../lib/setup-checklist"; // 등록 폼을 펼친 채로 여는 주소 표시 (#465)
 import { S, bodyRow } from "../../lib/styles"; // 화면 공통 스타일
 
 // GET /api/v1/suppliers 의 한 행
@@ -51,10 +53,12 @@ export default function SuppliersPage() {
     setForm({ ...form, [field]: value }); // 한 칸만 바꾼다
   }
 
+  const clearEdit = useEffectEvent(() => { if (editingId !== null) reset(); }); // 새로 적던 내용은 두고, 수정 중이었을 때만 비운다
+
   // 상세 화면의 "수정"은 /suppliers?edit=번호 로 온다: 그 업체를 불러와 수정 폼을 연다 (목록 표에는 수정 버튼을 두지 않는다)
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("edit");
-    if (!id) return;
+    if (!id) return openNewForm(registration.current, clearEdit); // 수정이 아니면: "시작하기"에서 왔을 때만 등록 폼을 펼친다
     window.history.replaceState(null, "", "/suppliers"); // 저장 후 새로고침해도 폼이 다시 열리지 않게 주소에서 지운다
     api<Supplier>(`/suppliers/${id}`).then((s) => {
       if (registration.current) registration.current.open = true; // 펼침은 CSS 가 부드럽게 움직인다(.smooth-details)
@@ -96,7 +100,7 @@ export default function SuppliersPage() {
     <section>
       <h1>공급업체</h1>
 
-      {created && <p role="status" style={S.ok}>공급업체를 등록했습니다. <Link href="/products">품목 등록으로 이동</Link></p>}
+      {created && <p role="status" style={S.ok}>공급업체를 등록했습니다. <Link href={`/products${NEW_FORM_HASH}`}>품목 등록으로 이동</Link></p>}
       <details ref={registration} className="smooth-details" style={S.sectionCard}>
       <summary>{editingId === null ? "공급업체 등록" : "공급업체 수정"}</summary>
       <form className="form-compact field-form" onSubmit={(e) => { e.preventDefault(); run(() => save(e)); }} style={S.formGrid}>

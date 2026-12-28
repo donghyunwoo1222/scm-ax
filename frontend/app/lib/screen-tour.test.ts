@@ -113,3 +113,11 @@ test("마지막 단계에서만 챗봇 버튼을 강조하고, 닫으면 끈다"
   const popup = readFileSync(join(here, "chat-popup.tsx"), "utf8");
   assert.ok(popup.includes(`data-tour="${CHAT_FAB_TARGET}"`)); // 챗봇 버튼에 표식이 있다
 });
+
+test("대시보드만 시작하기가 끝났다는 소식을 받은 뒤 자동으로 연다 (#465)", () => {
+  assert.deepEqual(TOURS.filter((t) => t.afterSetup).map((t) => t.key), ["dashboard"]);
+  const card = readFileSync(join(here, "screen-tour-card.tsx"), "utf8");
+  const checklist = readFileSync(join(here, "../(app)/dashboard/setup-checklist-card.tsx"), "utf8");
+  assert.match(card, /if \(afterSetup\) window\.addEventListener\(SETUP_DONE_EVENT, autoOpen\)/);
+  assert.match(checklist, /allDone\) window\.dispatchEvent\(new Event\(SETUP_DONE_EVENT\)\)/); // 끝난 회사일 때만 보낸다
+});
