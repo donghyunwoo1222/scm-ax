@@ -69,7 +69,7 @@ test("회사 A에서 숨겨도 회사 B는 보이고, 다시 보기로 A도 되�
 
 test("체크리스트 버튼의 # 자리를 그 화면이 실제로 처리한다 (#465)", () => {
   const page = (href: string) => readFileSync(join(here, "../(app)", href.slice(1), "page.tsx"), "utf8");
-  for (const s of SETUP_STEPS.filter((x) => x.hash === "#new")) assert.match(page(s.href), /openNewForm\(registration\.current\)/, s.href);
+  for (const s of SETUP_STEPS.filter((x) => x.hash === "#new")) assert.match(page(s.href), /openNewForm\(registration\.current, clearEdit\)/, s.href);
   assert.deepEqual(SETUP_STEPS.filter((x) => x.hash === "#new").map((x) => x.key), ["supplier", "product"]);
   assert.ok(page("/receipts").includes('id="direct-receipt"')); // 입고 버튼은 직접 입고 입력 자리로 간다
 });

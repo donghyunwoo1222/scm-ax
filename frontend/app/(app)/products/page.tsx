@@ -2,7 +2,7 @@
 
 import Link from "next/link"; // 공급업체와 첫 입고로 이동한다.
 import { useSearchParams } from "next/navigation"; // 주소의 ?sort= 읽기 (#456)
-import { FormEvent, Suspense, useEffect, useRef, useState } from "react"; // 폼 제출, 주소 읽는 부품 감싸기, 처음 한 번 실행, 상태
+import { FormEvent, Suspense, useEffect, useEffectEvent, useRef, useState } from "react"; // 폼 제출, 주소 읽는 부품 감싸기, 처음 한 번 실행, 상태
 
 import { api, apiListAll } from "../../lib/api"; // 공통 API 호출 함수
 import { Field } from "../../lib/field"; // 모바일에서 라벨이 테두리에 걸치는 입력 항목
@@ -95,7 +95,8 @@ function ProductsPage() {
     return () => { active = false; }; // 화면을 닫으면 남은 요청 결과를 무시한다
   }, []);
 
-  useEffect(() => openNewForm(registration.current), []); // "시작하기"에서 왔으면 등록 폼을 펼친 채로 연다
+  const clearEdit = useEffectEvent(() => { if (editing) reset(); }); // 새로 적던 내용은 두고, 수정 중이었을 때만 비운다
+  useEffect(() => openNewForm(registration.current, clearEdit), []); // "시작하기"에서 왔으면 등록 폼을 펼친 채로 연다
 
   function set(field: keyof Form, value: string) {
     setForm({ ...form, [field]: value }); // 한 칸만 바꾼다
