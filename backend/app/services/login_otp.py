@@ -80,12 +80,20 @@ def _new_code(db: Session, user: User, at: datetime) -> str:
 
 
 def start(db: Session, user: User, at: datetime) -> str | None:
-    """비밀번호 통과 직후. 새 코드 원문을 돌려주거나, 60초 안에 이미 보냈으면 None(새 메일 없음, 기존 코드 유지)."""
+    """비밀번호 통과 직후. 새 코드 원문을 돌려주거나, 60초 안에 이미 보냈으면 None(새 메일 없음, 기존 코드 유지).
+
+    이메일 확인 전 계정이 1시간 5통을 다 썼어도 마지막 코드가 살아 있으면 None 이다: 코드 입력 단계로는 보내 준다(#171).
+    틀린 횟수는 그대로 두므로 다시 로그인해도 코드를 추측할 기회가 늘지 않는다.
+    """
     user = lock_user(db, user.id)
     if user.otp_sent_at and at - user.otp_sent_at < timedelta(seconds=RESEND_SECONDS):
         db.commit()  # 잠금만 풀고 그대로 둔다
         return None
     if user.must_verify_email:
+        alive = user.otp_code_hash is not None and at - user.otp_sent_at < timedelta(minutes=CODE_MINUTES)  # 아직 쓸 수 있는 코드가 있나
+        if alive and lockout.verify_mail_wait(user.email, at):  # 메일은 더 못 보내지만 받은 코드는 쓸 수 있다
+            db.commit()  # 잠금만 풀고 그대로 둔다
+            return None
         lockout.allow_verify_mail(user.email, at)  # 확인 안 된 주소로는 1시간 5통까지 (넘으면 429)
     user.otp_attempts = 0  # 새 로그인 = 새 코드, 틀린 횟수·재발송 횟수도 새로
     user.otp_resends = 0
@@ -144,13 +152,14 @@ def resend(db: Session, user: User, at: datetime) -> str:
 def challenge_out(user: User, at: datetime, sent: bool) -> dict:
     """코드 단계 응답. 코드·토큰·이메일은 넣지 않는다."""
     elapsed = (at - user.otp_sent_at).total_seconds()
+    mail_wait = lockout.verify_mail_wait(user.email, at) if user.must_verify_email else 0  # 1시간 5통을 다 썼으면 풀릴 때까지 남은 초
     return {
         "otp_required": True,
-        "code_sent": sent,  # false = 60초 안에 다시 로그인해 새 메일을 보내지 않았다
+        "code_sent": sent,  # false = 60초 안이거나 1시간 한도라 새 메일을 보내지 않았다
         "message": ("인증코드를 이메일로 보냈습니다. 10분 안에 입력해 주세요." if sent
-                    else "방금 보낸 인증코드가 아직 유효합니다. 받은 메일의 코드를 입력해 주세요."),
+                    else "새 메일은 보내지 않았습니다. 마지막으로 받은 인증코드를 입력해 주세요. 받은 뒤 10분까지 쓸 수 있습니다."),
         "expires_in": max(0, int(CODE_MINUTES * 60 - elapsed)),  # 코드가 몇 초 더 유효한지
-        "resend_after": max(0, int(RESEND_SECONDS - elapsed)),  # 몇 초 뒤 재발송 가능한지
+        "resend_after": max(0, int(RESEND_SECONDS - elapsed), mail_wait),  # 몇 초 뒤 재발송 가능한지
     }
 
 

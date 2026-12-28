@@ -6,6 +6,7 @@ import pytest  # 테스트 도구
 
 from app.config import settings  # 스위치·메일 설정
 from app.models import Company, User  # 저장 결과 확인
+from tests.helpers import PASSWORD  # world 사용자 공통 비밀번호
 from tests.test_auth import SIGNUP
 from tests.test_login_otp import T0, at, code_of, login, verify
 
@@ -65,8 +66,22 @@ def test_terms_must_be_true(client, session, mails, value):
 def test_only_one_plain_address(client, mails, email):
     """주소가 둘 이상이거나 메일 머리글로 해석될 글자가 있으면 거절한다 (인증코드가 다른 사람에게도 가는 것 방지)."""
     assert sign_up(client, email=email).status_code == 422
-    assert client.post("/api/v1/auth/login", json={"email": email, "password": "x"}).status_code == 422
     assert mails == []
+
+
+@pytest.mark.parametrize("email", ["a=b@example.com", "a?b@example.com", "a@한글.test", "a@my_host.test"])
+def test_old_rule_address_can_still_sign_in(client, world, session, mails, monkeypatch, email):
+    """예전 규칙으로 만든 계정은 로그인·재설정이 된다. 엄격한 검사는 새 계정(가입·직원 등록)에만 건다."""
+    monkeypatch.setattr(settings, "app_base_url", "http://app.test")  # 재설정 링크에 필요한 설정
+    world["a_staff"].email = email  # 예전에 만든 계정을 흉내 낸다
+    session.commit()
+    assert client.post("/api/v1/auth/login", json={"email": f" {email.upper()} ", "password": PASSWORD}).status_code == 200
+    assert client.post("/api/v1/auth/password-reset/request", json={"email": email}).status_code < 300
+    assert [m["To"] for m in mails] == [email]  # 재설정 메일도 그 주소로 나간다
+    assert sign_up(client, email=email).status_code == 422
+    login(client, world["a_admin"].email)
+    new = {"name": "새 직원", "email": email, "password": "temp-pass-1", "role": "STAFF"}
+    assert client.post("/api/v1/users", json=new).status_code == 422
 
 
 def test_signup_first_login_needs_mail_code(client, session, mails):
@@ -105,8 +120,9 @@ def test_unverified_mail_cap(client, mails, monkeypatch):
         at(monkeypatch, T0 + timedelta(minutes=i))
         assert sign_in(client).status_code == 200
     at(monkeypatch, T0 + timedelta(minutes=5))
-    for blocked in (client.post("/api/v1/auth/otp/resend"), sign_in(client)):
-        assert blocked.status_code == 429 and blocked.json()["error"]["code"] == "OTP_MAIL_LIMIT"
+    blocked = client.post("/api/v1/auth/otp/resend")
+    assert blocked.status_code == 429 and blocked.json()["error"]["code"] == "OTP_MAIL_LIMIT"
+    assert blocked.json()["error"]["details"] == {"retry_after": 55 * 60}  # 첫 메일(12:00)이 1시간을 채우는 13:00 까지
     at(monkeypatch, T0 + timedelta(minutes=59, seconds=59))  # 첫 메일에서 1시간이 되기 직전
     assert sign_in(client).status_code == 429 and len(mails) == 5
     at(monkeypatch, T0 + timedelta(minutes=60))  # 첫 메일이 1시간 창에서 빠진다
@@ -121,10 +137,44 @@ def test_last_code_works_after_mail_cap(client, mails, monkeypatch):
         sign_in(client)
     at(monkeypatch, T0 + timedelta(minutes=5))
     assert client.post("/api/v1/auth/otp/resend").json()["error"]["code"] == "OTP_MAIL_LIMIT"
+    client.cookies.clear()  # 화면을 닫았다가 비밀번호부터 다시 시작한 경우
+    data = sign_in(client).json()["data"]
+    assert data["otp_required"] is True and data["code_sent"] is False and len(mails) == 5  # 새 메일 없이 코드 단계로
+    assert data["expires_in"] == 9 * 60 and data["resend_after"] == 55 * 60  # 코드 수명은 늘지 않는다 (12:04 발송, 지금 12:05)
     assert verify(client, code_of(mails[-1])).status_code == 200
     client.post("/api/v1/auth/logout")
     at(monkeypatch, T0 + timedelta(minutes=6))
     assert sign_in(client).status_code == 200 and len(mails) == 6
+
+
+def test_mail_cap_without_live_code(client, mails, monkeypatch):
+    """한도를 다 썼고 마지막 코드도 10분이 지났으면 코드 단계로 보내지 않고, 언제 다시 되는지 알려 준다."""
+    sign_up(client)
+    for i in range(5):  # 12:00 ~ 12:04 에 5통
+        at(monkeypatch, T0 + timedelta(minutes=i))
+        data = sign_in(client).json()["data"]
+    assert data["resend_after"] == 56 * 60  # 5번째 메일 직후부터 60초가 아니라 실제로 풀리는 시각을 알려 준다
+    client.cookies.clear()
+    at(monkeypatch, T0 + timedelta(minutes=14))  # 마지막 코드가 정확히 10분
+    r = sign_in(client)
+    assert r.status_code == 429 and r.json()["error"]["code"] == "OTP_MAIL_LIMIT"
+    assert "46분 뒤" in r.json()["error"]["message"] and "set-cookie" not in r.headers
+
+
+def test_relogin_at_cap_keeps_wrong_count(client, mails, monkeypatch):
+    """한도 상태에서 다시 로그인해도 틀린 횟수는 이어진다: 4번 틀렸으면 한 번만 남는다."""
+    sign_up(client)
+    for i in range(5):
+        at(monkeypatch, T0 + timedelta(minutes=i))
+        sign_in(client)
+    at(monkeypatch, T0 + timedelta(minutes=5))
+    code = code_of(mails[-1])
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(4):
+        assert verify(client, wrong).json()["error"]["code"] == "OTP_INVALID"
+        assert sign_in(client).status_code == 200  # 매번 비밀번호부터 다시
+    assert verify(client, wrong).json()["error"]["code"] == "OTP_RESTART"  # 5번째: 코드 폐기
+    assert verify(client, code).status_code != 200  # 맞는 코드도 더는 못 쓴다
 
 
 def test_two_signups_are_separate_companies(client, session, mails):
