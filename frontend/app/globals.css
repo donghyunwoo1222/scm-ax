@@ -458,12 +458,34 @@ button.primary-action:hover:not(:disabled) {
 }
 
 .movement-preview {
-  display: block;
-  margin-top: var(--space-xs);
+  flex: 1 1 100%; /* 한 줄 전체 */
+  min-height: 1lh; /* 내용이 없어도 한 줄 자리를 비워 둔다. 수량을 적을 때 등록 버튼이 내려가지 않게 (#467) */
+  margin: 0;
   color: var(--color-muted-foreground);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+
+/* 데스크톱: 등록 버튼은 메모 옆에 그대로 두고 미리보기·사유 칩·오류를 그 아래 줄에 둔다. 모바일은 화면 순서 그대로 미리보기가 버튼 바로 위 */
+@media (min-width: 730px) {
+  .movement-preview,
+  .movement-preview ~ :not(.sticky-actions) {
+    order: 1;
+  }
+}
+
+/* 품목 폼의 "박스 단위로 사나요?" 질문: 한 줄 전체를 쓰고 브라우저 기본 테두리는 지운다 (#467) */
+.box-question {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.box-question label {
+  margin-inline-end: var(--space-md);
 }
 
 .reason-chips {
@@ -929,7 +951,6 @@ details.reason > p {
 }
 
 /* 모바일 폼 밀도(#139): 이 규칙들은 730px 미만에서만 쓰이고, 데스크톱에서는 숨기거나 영향이 없다 */
-.box-toggle,
 .receipt-direct-hint {
   display: none;
 }
@@ -1006,38 +1027,28 @@ details.reason > p {
   }
 
   .fld-sku { order: 1; }
-  .fld-unit { order: 2; }
-  .fld-name { order: 3; }
+  .fld-name { order: 2; }
+  .fld-unit { order: 3; }
   .fld-cost { order: 4; }
   .fld-safety { order: 5; }
   .fld-supplier { order: 6; }
   .fld-opt { order: 7; } /* 옵션 4칸(색상·사이즈·규격·그룹 코드)은 필수 칸 뒤, 박스 설정 앞 */
-  .box-toggle { order: 8; }
+  .box-question { order: 8; }
   .box-field { order: 9; }
   .box-hint { order: 10; }
   .form-actions { order: 11; }
 
-  /* 선택 항목(박스 설정)은 접어 둔다. 한 칸이라도 값이 있으면 폼이 data-box-open="true" 로 펼쳐 둔다 */
-  .form-compact:not([data-box-open="true"]) .box-field,
-  .form-compact:not([data-box-open="true"]) .box-hint {
-    display: none;
-  }
-
-  .form-compact .box-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    border-style: dashed;
-    color: var(--color-muted-foreground);
-  }
-
-  /* 입력 항목 옆 버튼용 규칙(내용 크기만큼만, 라벨 높이만큼 내림)은 한 줄을 통째로 차지하는 이 둘에는 맞지 않아 !important 로 덮는다
+  /* 입력 항목 옆 버튼용 규칙(내용 크기만큼만, 라벨 높이만큼 내림)은 한 줄을 통째로 차지하는 버튼 줄에는 맞지 않아 !important 로 덮는다
      (그 규칙의 우선순위가 더 높다) */
-  .form-compact > .box-toggle,
   .form-compact > .form-actions {
     flex: 1 1 100% !important;
     margin-top: 0 !important;
     align-self: stretch !important;
+  }
+
+  /* 좁은 화면에서는 재고 부족 문장이 두 줄이 될 수 있어 두 줄 자리를 비워 둔다 */
+  .movement-preview {
+    min-height: 2lh;
   }
 
   /* 입출고 폼의 품목 칸: 다른 항목처럼 한 줄 전체 폭 (폭 제한은 inline style 이라 !important 가 필요하다) */

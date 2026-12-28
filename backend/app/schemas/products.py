@@ -57,7 +57,7 @@ GroupCode = Annotated[str | None, BeforeValidator(strip_or_none), AfterValidator
 
 
 class ProductCreate(BaseModel):
-    sku: Sku  # 품목 코드 (회사 안에서 유일)
+    sku: Annotated[Sku | None, BeforeValidator(strip_or_none)] = None  # 품목 코드 (회사 안에서 유일). 비우면 서버가 P-0001 처럼 만든다 (#467)
     name: Name  # 품목명
     unit: Unit  # 단위
     color: Option = None  # 옵션: 색상

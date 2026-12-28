@@ -12,11 +12,13 @@ from app.clock import seoul_today  # 서울 기준 오늘
 from app.errors import AppError  # 업무 오류
 from app.models import Company, Product, PurchaseOrder, Supplier, User  # 표
 from app.schemas.movements import CorrectionCreate  # 정정 요청 모양
+from app.schemas.products import ProductCreate  # 품목 등록 요청 모양
 from app.schemas.purchase_orders import (  # 발주서 작성·입고 요청 모양
     PurchaseOrderCreate,
     ReceiptCreate,
 )
 from app.schemas.users import UserUpdate  # 직원 수정 요청 모양
+from app.services import products as products_service  # 품목 등록 (SKU 자동 생성)
 from app.services import purchase_orders as po_service  # 발주서 작성
 from app.services import stock as stock_service  # 재고 (register_movement)
 from app.services import users as users_service  # 직원 계정 (LAST_ADMIN)
@@ -268,3 +270,17 @@ def test_receipts_in_opposite_product_order_do_not_deadlock(engine, committed_co
             receive_call(engine, data, po2, [(b2, 1), (a2, 1)]),  # B → A 순서로 보냄
         )
         assert results == ["ORDERED", "ORDERED"], results  # 교착이면 한쪽이 DeadlockDetected 예외가 된다
+
+
+def test_concurrent_blank_sku_products_get_different_codes(engine, committed_company):
+    """#467: SKU 를 비운 등록 8건이 동시에 와도 모두 성공하고 코드가 겹치지 않는다 (P-0001 ~ P-0008)."""
+    data = committed_company
+    supplier_id = run_in_new_session(engine, lambda s: s.scalar(select(Supplier.id).where(Supplier.company_id == data["company_id"])))
+
+    def create():
+        body = ProductCreate(sku="", name="자동 코드", unit="개", unit_cost=100, default_supplier_id=supplier_id)
+        return run_in_new_session(engine, lambda s: products_service.create_product(data["company_id"], s, body).sku)
+
+    results = run_at_once(  # 문지기가 회사 행을 잡은 동안 8건이 모두 도착하게 한 뒤 한꺼번에 푼다
+        hold_row_lock(engine, Company, data["company_id"]), *[delayed(create) for _ in range(8)])[1:]
+    assert sorted(map(str, results)) == [f"P-{n:04d}" for n in range(1, 9)]

@@ -52,10 +52,10 @@ export function ProductDetail({ product: p, onClose, onEdit, onAddOption }: {
     ["재고 단위", p.unit],
     ["재고 단위 단가", money(p.unit_cost)],
     ["발주단위", boxed ? unitConversion(1, p.order_unit, p.units_per_box!, p.unit, "=") : "설정 없음 (재고 단위로 발주)"],
-    ["발주단위 단가", p.box_unit_cost != null ? `${money(p.box_unit_cost)}/${p.order_unit}` : "-"],
+    [`한 ${boxed ? p.order_unit : "박스"} 가격`, p.box_unit_cost != null ? `${money(p.box_unit_cost)}/${p.order_unit}` : "-"],
     ["최소 주문량", p.min_order_units != null ? unitConversion(p.min_order_units, p.order_unit, p.units_per_box ?? 1, p.unit, "=") : "제한 없음"],
     ["안전재고", String(p.safety_stock)],
-    ["기본 공급업체", `${p.default_supplier.name} (리드타임 ${p.default_supplier.lead_time_days}일)`],
+    ["기본 공급업체", `${p.default_supplier.name} (입고 소요일 ${p.default_supplier.lead_time_days}일)`],
     ["등록", fmtTime(p.created_at)],
     ["마지막 수정", fmtTime(p.updated_at)],
   ];

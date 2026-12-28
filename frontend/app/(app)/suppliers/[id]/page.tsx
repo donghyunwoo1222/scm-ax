@@ -62,7 +62,7 @@ function Detail() {
       {supplier && (
         <dl className="info-strip">
           {/* 한 줄 줄글 대신 이름·값 칸. 비어 있는 값은 "-" */}
-          <div><dt>리드타임</dt><dd>{supplier.lead_time_days}일</dd></div>
+          <div><dt>입고 소요일</dt><dd>{supplier.lead_time_days}일</dd></div>
           <div><dt>담당자</dt><dd>{supplier.contact_name ?? "-"}</dd></div>
           <div><dt>연락처</dt><dd>{supplier.phone ?? "-"}</dd></div>
           <div><dt>이메일</dt><dd>{supplier.email ?? "-"}</dd></div>
@@ -76,10 +76,10 @@ function Detail() {
 
       {perf && (
         <>
-          <h2 style={S.sectionTitle}>실측 리드타임·납기 준수 (최근 {perf.window_days}일)</h2>
+          <h2 style={S.sectionTitle}>실측 입고 소요일·납기 준수 (최근 {perf.window_days}일)</h2>
           <dl className="info-strip">
-            <div><dt>설정 리드타임 (가정)</dt><dd>{perf.setting_lead_time_days}일</dd></div>
-            <div><dt>실측 리드타임 (중앙값)</dt><dd>{perf.insufficient_data ? `자료 부족 (${perf.sample_count}건, 3건 이상 필요)` : `${perf.measured_lead_time_median}일 (${perf.sample_count}건)`}</dd></div>
+            <div><dt>설정 입고 소요일 (가정)</dt><dd>{perf.setting_lead_time_days}일</dd></div>
+            <div><dt>실측 입고 소요일 (중앙값)</dt><dd>{perf.insufficient_data ? `자료 부족 (${perf.sample_count}건, 3건 이상 필요)` : `${perf.measured_lead_time_median}일 (${perf.sample_count}건)`}</dd></div>
             <div><dt>납기 준수율</dt><dd>{perf.on_time_rate === null ? "자료 없음" : `${Math.round(perf.on_time_rate * 100)}% (${perf.on_time_count}/${perf.due_count}건)`}{perf.no_due_count > 0 && ` · 납기 없는 발주 ${perf.no_due_count}건 제외`}</dd></div>
           </dl>
           {perf.suggestion && <p style={S.hint}>{perf.suggestion} <Link href={`/suppliers?edit=${id}`}>수정하러 가기</Link></p>}

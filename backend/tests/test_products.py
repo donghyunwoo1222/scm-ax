@@ -225,3 +225,50 @@ def test_list_sort_by_number_before_paging(client, world, session, b_product):
     assert skus("-lead_time")[0] == "S-2"  # 리드타임은 기본 공급업체의 값(30일)으로
     assert skus("-unit_cost", page=2, page_size=1) == ["S-1"]  # 2쪽도 전체 기준 정렬의 2번째
     assert client.get(URL, params={"sort": "-price"}).status_code == 422  # 허용 밖 열은 거절
+
+
+# ----- SKU 자동 생성 (#467): 비우면 서버가 회사 안에서 겹치지 않는 P-0001 을 만든다 -----
+@pytest.mark.parametrize("blank", [{"sku": ""}, {"sku": "   "}, {"sku": None}, {}], ids=["empty", "spaces", "null", "missing"])
+def test_blank_sku_is_generated(client, world, blank):
+    """빈 글자·공백·null·생략 모두 등록되고, 첫 코드는 P-0001, 다음은 P-0002."""
+    login_as(client)
+    body = {k: v for k, v in new_product(world).items() if k != "sku"} | blank
+    first, second = client.post(URL, json=body), client.post(URL, json=body)
+    assert (first.status_code, second.status_code) == (201, 201)
+    assert [r.json()["data"]["sku"] for r in (first, second)] == ["P-0001", "P-0002"]
+
+
+@pytest.mark.parametrize("existing, expected", [
+    (["P-0002", "P-0007"], "P-0008"),  # 중간 번호를 직접 썼어도 가장 큰 번호 다음
+    (["p-0003"], "P-0004"),  # 소문자로 넣어도 대문자로 저장되므로 센다
+    (["P-9999"], "P-10000"),  # 4자리를 넘으면 자릿수가 늘어난다
+    (["P-9999", "P-10000"], "P-10001"),  # 글자가 아니라 숫자로 비교한다 (글자 순서면 P-9999 가 더 크다)
+    (["P-ABC", "P-12X", "XP-0009", "TS-0005"], "P-0001"),  # P-숫자 모양이 아니면 세지 않는다
+    (["P-8801234567890"], "P-8801234567891"),  # 바코드처럼 긴 번호도 오류 없이 다음 번호
+])
+def test_generated_sku_follows_largest_number(client, world, existing, expected):
+    login_as(client)
+    for sku in existing:
+        assert client.post(URL, json=new_product(world, sku=sku)).status_code == 201
+    assert client.post(URL, json=new_product(world, sku="")).json()["data"]["sku"] == expected
+
+
+def test_generated_sku_counts_inactive_and_own_company_only(client, world, session):
+    """비활성 품목의 번호는 다시 쓰지 않고, 다른 회사 번호는 섞이지 않는다."""
+    session.add(Product(company_id=world["b_company"].id, sku="P-0500", name="B품목", unit="개",
+                        unit_cost=100, default_supplier_id=world["b_supplier"].id))
+    session.commit()
+    login_as(client)
+    first = client.post(URL, json=new_product(world, sku="")).json()["data"]
+    assert first["sku"] == "P-0001"  # B 회사의 P-0500 과 상관없다
+    client.patch(f"{URL}/{first['id']}", json={"is_active": False})
+    assert client.post(URL, json=new_product(world, sku="")).json()["data"]["sku"] == "P-0002"
+
+
+def test_patch_cannot_blank_sku(client, world):
+    """자동 생성은 등록 때만. 수정에서 SKU 를 비우면 422 이고 기존 코드는 그대로."""
+    login_as(client)
+    pid = client.post(URL, json=new_product(world)).json()["data"]["id"]
+    for blank in ("", "  ", None):
+        assert client.patch(f"{URL}/{pid}", json={"sku": blank}).status_code == 422
+    assert client.get(f"{URL}/{pid}").json()["data"]["sku"] == "TS-BK-M"
