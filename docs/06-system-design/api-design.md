@@ -235,6 +235,7 @@
 
 ### 웹 챗봇 발주 제안 상세
 
+- 추천이 0개일 때(#474): `POST /chat/tools` 추천 조회의 `result.summary`와 `POST /chat/orders`(`NO_ITEMS`)·슬랙 채팅 발주의 문장 뒤에, 데이터 부족(`INSUFFICIENT_DATA`) 품목이 있으면 그 개수와 가장 빠른 계산 가능일(`YYYY-MM-DD`)을 붙인다. 입출고 기록이 없는 품목이 있으면 기록하라는 안내도 붙인다. 응답 칸은 그대로이고 LLM 에는 보내지 않는다.
 - `POST /chat/orders`는 기존 `message`와 함께 `excluded: [{n, label, reason_code}]`를 준다. `n`은 추천 목록 번호이며 목록 밖의 번호는 `label`이 `null`이다. `reason_code`는 `UNKNOWN_NUMBER`, `DUPLICATE`, `BAD_QUANTITY`, `NOT_DIVISIBLE`, `TOO_MANY`, `ALREADY_DRAFT`, `ALREADY_APPROVED` 중 하나다. 제외 항목이 없으면 빈 배열이다.
 - `truncated`는 추천 전체에서 앞쪽 일부만 다룬 경우 `{total, shown}`이고, 전체를 다룬 경우 `null`이다. `shown`은 제안 후보로 다룬 수다. 제안 `lines`의 `warning`은 최소 주문량보다 적은 줄에만 붙는 경고 문장이다.
 

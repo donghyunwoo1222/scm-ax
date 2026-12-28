@@ -37,6 +37,7 @@ from app.schemas.recommendations import DraftCreate, DraftItemIn  # create_draft
 from app.services import idempotency, llm  # 중복 막기, LLM 공통 래퍼
 from app.services.products import product_label  # 품목 표시(옵션 포함, 아침 DM 과 같은 함수)
 from app.services.purchase_orders import FOREIGN_SUPPLIER  # 외화 공급업체 거절 코드 (#267)
+from app.services.recommend import MIN_HISTORY_DAYS  # 데이터 부족 기준 14일 (#474)
 from app.services.recommendations import create_drafts, list_recommendations  # 웹과 같은 추천·초안
 
 log = logging.getLogger(__name__)
@@ -202,6 +203,23 @@ def _moq_warning(item: dict, units: int) -> str:
     return f" ⚠ 최소 주문량 {moq:,}{item['order_unit']}보다 적어요" if moq is not None and units < moq else ""
 
 
+def waiting_note(excluded: list[dict]) -> str:
+    """추천 0개 문장 뒤에 붙일 계산 대기 안내 (#474). 대기 품목이 없으면 빈 글. 조회 도구(chat_tools)도 같이 쓴다.
+
+    예) 첫 입출고가 10일 전·12일 전인 두 품목 → " 아직 계산할 수 없는 품목이 2개 있어요. 가장 빠른 계산 가능일은 (오늘+2일)이에요."
+    """
+    waiting = [e["ready_date"] for e in excluded if e["code"] == "INSUFFICIENT_DATA"]  # 추천 화면과 같은 기준. 이력이 없는 품목은 None
+    if not waiting:
+        return ""  # 기다릴 품목이 없다 = 지금은 필요 없음
+    note = f" 아직 계산할 수 없는 품목이 {len(waiting):,}개 있어요."
+    dates = [d for d in waiting if d]  # 날짜가 정해진 품목만
+    if dates:
+        note += f" 가장 빠른 계산 가능일은 {min(dates).isoformat()}이에요."
+    if len(dates) < len(waiting):  # 이력이 없는 품목은 기다려도 풀리지 않으니 할 일을 알려 준다
+        note += f" 기록이 없는 품목은 첫 입출고를 기록하면 {MIN_HISTORY_DAYS}일 뒤부터 계산할 수 있어요."
+    return note
+
+
 def propose(db: Session, company_id: int, user_id: int, text: str, today: date, at: datetime,
             channel: Channel = SLACK) -> Reply:
     """사용자가 쓴 글 → 요약 글 + 확인 토큰. 아무것도 저장하지 않는다. company_id·user_id 는 슬랙 연결 행(웹은 로그인 토큰)에서 온 값만 넘긴다."""
@@ -209,10 +227,11 @@ def propose(db: Session, company_id: int, user_id: int, text: str, today: date, 
     if not channel.allowed(db, company_id, user_id):
         _out("PROPOSE", "NOT_LINKED", company_id, user_id, channel=channel)
         return Reply(channel.msg_not_allowed, outcome="NOT_LINKED")  # LLM 을 부르지 않는다
-    items = list_recommendations(company_id, db, today)["items"]
+    found = list_recommendations(company_id, db, today)
+    items = found["items"]
     if not items:
         _out("PROPOSE", "NO_ITEMS", company_id, user_id, channel=channel)
-        return Reply(MSG_NO_ITEMS, outcome="NO_ITEMS")  # LLM 을 부르지 않는다
+        return Reply(MSG_NO_ITEMS + waiting_note(found["excluded"]), outcome="NO_ITEMS")  # LLM 을 부르지 않는다
     cands = items[:MAX_LINES]  # 번호 n = 위치 + 1 (웹 목록 순서)
     data = {"message": text[:MAX_TEXT], "items": [
         {k: v for k, v in {"n": n, "name": c["product_name"], "color": c["color"], "size": c["size"], "spec": c["spec"],

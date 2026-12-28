@@ -311,10 +311,12 @@ def run_stock(db, user, today, a: StockArgs) -> dict:
 
 
 def run_recommendations(db, user, today, a: LimitArgs) -> dict:
-    items = recommendations.list_recommendations(user.company_id, db, today)["items"]
+    found = recommendations.list_recommendations(user.company_id, db, today)
+    items = found["items"]
     out = [{"product": _label(i["product_name"], i["product_sku"], i), "supplier_name": i["supplier_name"],
             "available": i["available"], "recommended_quantity": i["recommended_quantity"], "unit": i["unit"]} for i in items]
-    return _table("recommendations", out[:a.limit], f"지금 발주를 추천하는 품목은 {len(out)}개예요.", "/recommendations", len(out))
+    note = "" if items else chat_order.waiting_note(found["excluded"])  # 0개일 때만 '아직 계산 못 함'을 덧붙인다 (#474)
+    return _table("recommendations", out[:a.limit], f"지금 발주를 추천하는 품목은 {len(out)}개예요.{note}", "/recommendations", len(out))
 
 
 def _supplier_id(db, user, term, ref_id):
