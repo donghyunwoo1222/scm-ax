@@ -22,8 +22,8 @@ const EMPTY_FORM = { number: "", supply: "", tax: "", memo: "" }; // 기록 폼 
 
 // 계산서 한 장의 보조 줄 (작성자·시각·메모·세액 안내). 값이 없는 칸은 그리지 않는다
 // stacked: 표 칸에서는 줄을 나눠 쌓고, 안내 문구는 작은 보조 글씨로 둔다 (압축 행은 기존 한 줄 흐름)
-function InvoiceMeta({ inv, stacked = false }: { inv: TaxInvoice; stacked?: boolean }) {
-  const note = taxMismatchNote(inv);
+function InvoiceMeta({ inv, lineCount, stacked = false }: { inv: TaxInvoice; lineCount: number; stacked?: boolean }) {
+  const note = taxMismatchNote(inv, lineCount); // lineCount: 발주서 전체의 입고된 품목 줄 수
   const line = stacked ? { display: "block" as const } : {}; // 줄바꿈
   return (
     <>
@@ -144,7 +144,7 @@ export function TaxInvoiceCard({ orderId, status, receivedKey }: { orderId: stri
                     <td style={S.num}>{won(inv.supply_amount)}</td>
                     <td style={S.num}>{won(inv.tax_amount)}</td>
                     <td style={S.num}>{won(inv.total)}</td>
-                    <td><InvoiceMeta inv={inv} stacked /></td>
+                    <td><InvoiceMeta inv={inv} lineCount={summary.line_count} stacked /></td>
                     <td><button type="button" className="danger-action" disabled={cancelLock.busy || cancelFor !== null} onClick={() => { setCancelFor(inv.id); setCancelReason(""); setCancelError(""); }}>취소</button></td>
                   </tr>
                 ))}
@@ -157,7 +157,7 @@ export function TaxInvoiceCard({ orderId, status, receivedKey }: { orderId: stri
                 <li key={inv.id} className="compact-row">
                   <div className="compact-main"><strong>{inv.invoice_number}</strong><span className="compact-value">{won(inv.total)}</span></div>
                   <div className="compact-sub"><span>{inv.issue_date}</span><span>공급가액 {won(inv.supply_amount)}</span><span>세액 {won(inv.tax_amount)}</span></div>
-                  <div className="compact-sub"><InvoiceMeta inv={inv} /></div>
+                  <div className="compact-sub"><InvoiceMeta inv={inv} lineCount={summary.line_count} /></div>
                   <p style={{ margin: "var(--space-xs) 0 0" }}><button type="button" className="danger-action" disabled={cancelLock.busy || cancelFor !== null} onClick={() => { setCancelFor(inv.id); setCancelReason(""); setCancelError(""); }}>취소</button></p>
                 </li>
               ))}

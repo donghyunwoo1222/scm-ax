@@ -32,9 +32,22 @@ test("원 미만 안내: 차이가 있고 |차이| < 입고된 줄 수일 때만
 });
 
 test("세액 안내: 예상 세액과 다르면 문구, 같으면 없음", () => {
-  assert.equal(taxMismatchNote({ tax_amount: 1_000, tax_expected: 1_000 }), null);
-  assert.equal(taxMismatchNote({ tax_amount: 1_100, tax_expected: 1_000 }), "세액이 공급가액의 10%와 다릅니다(예상 1,000원)");
-  assert.equal(taxMismatchNote({ tax_amount: 0, tax_expected: 0 }), null);
+  assert.equal(taxMismatchNote({ supply_amount: 10_000, tax_amount: 1_000, tax_expected: 1_000 }, 1), null);
+  assert.equal(taxMismatchNote({ supply_amount: 10_000, tax_amount: 1_100, tax_expected: 1_000 }, 1), "기록 세액 1,100원 · 앱 예상 1,000원. 세액이 다릅니다. 계산서를 확인해 주세요.");
+  assert.equal(taxMismatchNote({ supply_amount: 0, tax_amount: 0, tax_expected: 0 }, 1), null);
+});
+
+test("세액 안내: 원 미만 처리로 설명되는 차이만 부드럽게 (money-rules.md 결정 B2 의 예)", () => {
+  const note = (supply: number, tax: number, lines: number) =>
+    taxMismatchNote({ supply_amount: supply, tax_amount: tax, tax_expected: Math.floor(supply / 10) }, lines);
+  const soft = (tax: string, expected: string) => `기록 세액 ${tax}원 · 앱 예상 ${expected}원. 원 미만 처리 차이일 수 있어요. 발주서 전체 입고 품목 줄 수를 참고한 안내입니다.`;
+  const check = (tax: string, expected: string) => `기록 세액 ${tax}원 · 앱 예상 ${expected}원. 세액이 다릅니다. 계산서를 확인해 주세요.`;
+  assert.equal(note(1_005, 101, 1), soft("101", "100")); // 반올림이면 101
+  assert.equal(note(1_004, 101, 1), check("101", "100")); // 반올림해도 100
+  assert.equal(note(3_015, 300, 3), soft("300", "301")); // 줄마다 버림
+  assert.equal(note(3_015, 303, 3), soft("303", "301")); // 줄마다 반올림
+  assert.equal(note(3_015, 304, 3), check("304", "301"));
+  assert.equal(note(1_005, 101, 0), check("101", "100")); // 입고를 0줄로 정정
 });
 
 test("카드 표시: 발주함·입고 완료는 항상, 취소됨은 계산서가 있을 때만, 작성 중·승인됨은 조회도 안 한다", () => {

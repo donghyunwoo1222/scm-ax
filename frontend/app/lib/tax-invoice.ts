@@ -71,10 +71,22 @@ export const showRoundingNote = (summary: Pick<TaxSummary, "status" | "differenc
 export const ROUNDING_NOTE = "원 미만 처리 차이일 수 있어요"; // 위 조건일 때 작은 글자로
 export const FREIGHT_NOTE = "운송비가 포함된 계산서는 차이로 보일 수 있어요. 품목 금액끼리만 비교합니다."; // 보조 문구
 
-// 세액이 공급가액의 10% 와 다를 때의 안내 (저장은 막지 않는다). 같으면 null
-// 예) 공급 10,000 · 세액 1,000 · 예상 1,000 → null / 세액 1,100 → "세액이 공급가액의 10%와 다릅니다(예상 1,000원)"
-export const taxMismatchNote = (inv: Pick<TaxInvoice, "tax_amount" | "tax_expected">): string | null =>
-  inv.tax_amount === inv.tax_expected ? null : `세액이 공급가액의 10%와 다릅니다(예상 ${won(inv.tax_expected)})`;
+// 세액이 예상(공급가액의 10%, 원 미만 버림)과 다를 때의 안내 (저장은 막지 않는다). 같으면 null
+// lineCount = 발주서 전체의 입고된 품목 줄 수. 규칙과 이유: docs/06-system-design/money-rules.md 의 결정 B2
+// 줄마다 버리면 한 줄에 최대 9원어치(세금 0.9원)가 빠지고, 줄마다 반올림하면 최대 5원어치(세금 0.5원)가 더해진다. 그 안의 차이만 부드럽게 말한다
+// 예) 공급 1,005 · 1줄 · 세액 101(예상 100) → "원 미만 처리 차이일 수 있어요", 공급 1,004 이면 반올림해도 100 이라 "확인해 주세요"
+export function taxMismatchNote(inv: Pick<TaxInvoice, "supply_amount" | "tax_amount" | "tax_expected">, lineCount: number): string | null {
+  const diff = inv.tax_amount - inv.tax_expected; // 적은 세액 − 예상 세액
+  if (diff === 0) return null;
+  const rest = inv.supply_amount % 10; // 예상 세액을 낼 때 버린 나머지. 예) 1,005 → 5 (세금 0.5원)
+  const rounding = lineCount > 0 && (diff < 0
+    ? rest - 10 * diff <= 9 * lineCount // 적게 적힘: 줄마다 버린 것으로 설명되는지
+    : 10 * diff - rest <= 5 * Math.min(lineCount, inv.tax_amount)); // 많이 적힘: 줄마다 반올림한 것으로 설명되는지
+  const head = `기록 세액 ${won(inv.tax_amount)} · 앱 예상 ${won(inv.tax_expected)}.`;
+  return rounding
+    ? `${head} 원 미만 처리 차이일 수 있어요. 발주서 전체 입고 품목 줄 수를 참고한 안내입니다.`
+    : `${head} 세액이 다릅니다. 계산서를 확인해 주세요.`;
+}
 
 // 폼의 공급가액 → 세액 힌트 (공급가액의 10%, 원 미만 버림). 숫자가 아니면 null. 예) "10005" → 1000
 export function vatHint(supply: string): number | null {
