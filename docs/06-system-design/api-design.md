@@ -181,7 +181,7 @@
 ### 발주서 문서 (#157)
 
 - `purchase_orders`에 선택 칸 `delivery_address`(납품장소), `payment_terms`(지불조건)가 생겼다(각 200자까지, 작성·수정·응답 공통). 작성할 때 `payment_terms`를 안 보내면 공급업체 기본값을 복사하고(추천 초안도 같다), 수정에서 `null`·빈 글자는 비운다.
-- `GET /purchase-orders/{id}/document`: 화면과 엑셀이 같이 쓰는 값을 서버가 한 번 계산해 준다. `supplier`(수신처), `buyer`(발주처, 작성자 이름 포함), `lines`(No·품목명·SKU·단위·수량·단가·공급가액·비고), `currency`, `supply_total`·`vat`·`total`·`total_korean`, `due_date`·`delivery_address`(비면 회사 주소)·`payment_terms`·`memo`, `freight_terms`(운송조건 글자, 없으면 null)·`special_terms`(특약, 없으면 null). 외화 발주서(`currency` ≠ KRW, #267 PR 3)는 `lines[].unit_price`·`amount`·`supply_total`·`total` 이 통화 자릿수에 맞춘 글자(`"1250.50"`, JPY·VND 는 `"500"`)이고 `vat`·`total_korean` 은 null 이다(부가세 줄 없음, "(부가세 제외)" 표기, 외화 부가세 기준은 #268 보류). 환율·원화 환산·운송비 금액·부대비용·원가는 문서에 없다. 회사 정보가 비어 있어도 만들어진다(해당 칸은 null).
+- `GET /purchase-orders/{id}/document`: 화면과 엑셀이 같이 쓰는 값을 서버가 한 번 계산해 준다. `supplier`(수신처), `buyer`(발주처, 작성자 이름 포함), `lines`(No·품목명·SKU·단위·수량·단가·공급가액·비고), `currency`, `supply_total`·`vat`·`total`·`total_korean`, `due_date`·`delivery_address`(비면 회사 주소)·`payment_terms`·`memo`, `freight_terms`(운송조건 글자, 없으면 null)·`special_terms`(특약, 없으면 null). 외화 발주서(`currency` ≠ KRW, #267 PR 3)는 `lines[].unit_price`·`amount`·`supply_total`·`total` 이 통화 자릿수에 맞춘 글자(`"1250.50"`, JPY·VND 는 `"500"`)이고 `vat`·`total_korean` 은 null 이다(부가세 줄 없음, "(부가세 제외)" 표기, 외화는 부가세를 계산하지 않는다, `money-rules.md` B1). 환율·원화 환산·운송비 금액·부대비용·원가는 문서에 없다. 회사 정보가 비어 있어도 만들어진다(해당 칸은 null).
 - 금액: 단가는 부가세 별도. 공급가액 합계의 10%를 원 미만 버림으로 한 번만 계산하고(줄별 세액 없음, 예: 1,005원 → 100원), 합계 = 공급가액 + 부가세. 박스 발주 줄은 단위 "박스", 수량은 박스 수, 단가는 박스 단가이고 비고에 `1박스=24개`를 적는다. 한글 금액은 `일금 팔십삼만육천 원정` 식이며 금액 문서 관례대로 1도 읽는다(`일천`, `일십만`).
 - `GET /purchase-orders/{id}/document.xlsx`: 같은 값의 엑셀 한 장(수량·단가·금액은 숫자 칸). 두 경로 모두 DRAFT·CANCELLED는 409 `INVALID_STATUS`, 다른 회사·없는 번호는 404. 읽기만 하므로 GET이다. 화면의 PDF는 브라우저 인쇄로 저장하고, 서버 PDF(`fpdf2`, 나눔고딕 동봉)는 메일 첨부(#158)에만 쓴다.
 
@@ -261,7 +261,7 @@
 
 ### 매입 세금계산서 (#268)
 
-내부 전용이다. 발주서 응답·문서·엑셀·메일·공개 확인 화면에는 넣지 않고 아래 경로로만 읽는다. 권한은 관리자·담당자 둘 다, 다른 회사 발주서는 모두 404. 원화 발주서만(외화 부가세 기준 보류).
+내부 전용이다. 발주서 응답·문서·엑셀·메일·공개 확인 화면에는 넣지 않고 아래 경로로만 읽는다. 권한은 관리자·담당자 둘 다, 다른 회사 발주서는 모두 404. 원화 발주서만(외화는 부가세를 계산하지 않는다).
 
 - `GET /purchase-orders/{id}/tax-invoices` → `{can_record, items, summary}`. `can_record` 는 지금 새 계산서를 기록할 수 있는지(발주함·입고 완료이고 원화)를 서버가 계산한 값이고, 화면은 발주 상태로 직접 판단하지 않고 이것만 따른다. `items` 는 최신순(취소한 것 포함) `{id, invoice_number, issue_date, supply_amount, tax_amount, total, tax_expected, memo, created_by, created_by_name, created_at, cancelled_at, cancelled_by, cancelled_by_name, cancel_reason}`. `total` = 공급가액 + 세액, `tax_expected` = 공급가액 × 10% 원 미만 버림(발주서 문서의 `vat_of`, 다르면 화면이 안내만). `summary` = `{received_goods_krw, supply_total, tax_total, difference, status, line_count}`: 합계는 취소 제외, `difference` = `supply_total − received_goods_krw`(+ 더 받음, − 덜 받음), `status` = `PENDING`(입고 금액 0, 취소하지 않은 계산서 0장: "입고 후 대조됩니다") / `MISSING`(입고 금액 > 0, 계산서 0장) / `MATCHED`(차이 0) / `DIFFERENT`(그 외, 입고 0인데 계산서가 있는 경우 포함), `line_count` = 입고된 줄 수. 입고 금액은 원가의 `cost.received_goods_krw` 와 같은 값(정정 반영, 잔량 마감 제외, 발주함·입고 완료가 아니면 0).
 - `POST /purchase-orders/{id}/tax-invoices` (201) 본문 `{invoice_number(1~50자, 앞뒤 공백 제거), issue_date, supply_amount, tax_amount(0~1조 정수), memo?}`. 모르는 칸(`supplier_id` 등) 422. 발주서 행을 잠근 뒤 검사 순서: 404 → 상태 409 `INVALID_STATUS`(ORDERED·RECEIVED 만, details `{"status"}`) → 외화 422 `VALIDATION_ERROR`(field `currency`) → 발행일 422(field `issue_date`, 미래·5년보다 이름) → 번호 409 `DUPLICATE_TAX_INVOICE`(같은 회사·같은 공급업체의 취소하지 않은 같은 번호, 동시 요청도 DB 유일 인덱스로). 응답은 GET 과 같은 모양(`can_record` 포함).
