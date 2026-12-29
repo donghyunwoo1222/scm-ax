@@ -1,7 +1,7 @@
 """발주 금액 규칙(순수 함수). DB·FastAPI·모델을 쓰지 않는다. 규칙 전문은 docs/06-system-design/money-rules.md.
 
 핵심: 금액은 정확한 값(Decimal·Fraction)으로 계산하고, 원화 환산은 총액에서 한 번만 원 미만 버림한다.
-float 과 파이썬 round() 는 쓰지 않는다. 부가세는 여기서 계산하지 않는다(외화 부가세 기준은 보류, #268).
+float 과 파이썬 round() 는 쓰지 않는다. 부가세(vat_of)는 원화 발주서에만 쓴다(외화는 계산하지 않는다, #282 B1).
 """
 
 import re  # 금액 문자열 모양 검사
@@ -196,3 +196,8 @@ def cost_total(goods_krw: int, freight: int | None, extra_amounts) -> tuple[int,
     for extra in extra_amounts:
         total += _int_of("부대비용", extra)
     return total, missing
+
+
+def vat_of(supply_total: int) -> int:
+    """부가세 = 공급가액 합계의 10%, 원 미만 버림 (줄별 세액 없음). 예) 1,005 → 100."""
+    return supply_total // 10

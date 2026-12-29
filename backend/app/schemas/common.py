@@ -48,6 +48,7 @@ def plain_money(value):
 
 FxPrice = Annotated[Decimal, BeforeValidator(plain_money), Field(ge=0, le=Decimal("99999999.99"), max_digits=10, decimal_places=2)]  # 외화 단가 (통화별 자릿수는 서비스가 본다)
 ExchangeRate = Annotated[Decimal, BeforeValidator(plain_money), Field(gt=0, le=Decimal("9999.99"), max_digits=6, decimal_places=2)]  # 기준 단위당 원, 소수 둘째 자리까지
+MAX_TOTAL_WON = 9_007_199_254_740_991  # 발주서 합계 금액 상한(원) = 2의 53제곱 − 1. 브라우저가 1원까지 정확히 다루는 가장 큰 정수 (#282 B4)
 BigWon = Annotated[int, Field(strict=True, ge=0, le=1_000_000_000_000)]  # 운송비·부대비용(원): 0~1조 원
 
 
