@@ -132,3 +132,55 @@ def test_options_in_stock_recommendation_movement_and_po_item(client, world, ses
     assert po.status_code == 201, po.json()
     item = po.json()["data"]["items"][0]
     assert (item["color"], item["size"], item["spec"], item["group_code"]) == ("검정", "M", "30롤", "OPT")
+
+
+# ----- 입력 제안 (#271): 폼을 열 때 이미 쓰인 옵션 값을 한 번에 받는다 -----
+VALUES = f"{URL}/option-values"  # 제안 값 경로
+
+
+def test_option_values_most_used_first(client, session, world):
+    for sku, color in [("A1", "네이비"), ("A2", "검정"), ("A3", "검정"), ("A4", "가을색")]:  # 검정 2개, 나머지 1개씩
+        add(session, world, "a", sku, color=color)
+    login_as(client)
+    # 많이 쓴 순, 개수가 같으면 글자 순이라 언제 불러도 순서가 같다. 값이 없는 칸은 빈 목록
+    assert client.get(VALUES).json()["data"] == {"color": ["검정", "가을색", "네이비"], "size": [], "spec": [], "group_code": []}
+
+
+def test_option_values_only_my_company(client, session, world):
+    add(session, world, "a", "A1", color="검정")
+    add(session, world, "a", "A2", color="흰색")
+    add(session, world, "a", "A3", color="흰색")
+    for sku in ("B1", "B2"):  # 다른 회사: 같은 값 "검정"과 그 회사에만 있는 값
+        add(session, world, "b", sku, color="검정", size="비밀사이즈", spec="비밀규격", group_code="SECRET")
+    login_as(client)
+    # B 의 값은 없고, B 의 "검정" 2개가 우리 개수에 섞이지도 않는다(섞이면 검정이 3개로 앞에 온다)
+    assert client.get(VALUES).json()["data"] == {"color": ["흰색", "검정"], "size": [], "spec": [], "group_code": []}
+
+
+def test_option_values_skip_blank_and_inactive(client, session, world):
+    add(session, world, "a", "A1", color="검정", size=None, spec="")  # NULL 과 빈 글자
+    add(session, world, "a", "A2", color="  ", size="M")  # 공백만
+    add(session, world, "a", "A3", color="BK", size="M", is_active=False)  # 단종 품목에만 있는 표기 (2026-12-28 사용자 결정: 제안하지 않음)
+    login_as(client)
+    assert client.get(VALUES).json()["data"] == {"color": ["검정"], "size": ["M"], "spec": [], "group_code": []}
+
+
+def test_option_values_keep_case_and_group_upper(client, world):
+    login_as(client)
+    client.post(URL, json=new_product(world, sku="A1", color="Black", size="M", group_code="ts-basic"))
+    client.post(URL, json=new_product(world, sku="A2", color="black", size="L", group_code="TS-Basic"))
+    d = client.get(VALUES).json()["data"]
+    assert sorted(d["color"]) == ["Black", "black"]  # 대소문자만 다른 색은 저장된 그대로 둘 다 (정리는 이 기능 밖)
+    assert d["group_code"] == ["TS-BASIC"]  # 그룹 코드는 대문자로 저장하므로 하나로 모인다
+
+
+def test_option_values_are_capped(client, session, world, monkeypatch):
+    monkeypatch.setattr("app.services.products.OPTION_VALUE_LIMIT", 2)  # 칸마다 최대 개수를 2로 줄여 확인
+    for sku, size in [("A1", "L"), ("A2", "M"), ("A3", "M"), ("A4", "S")]:
+        add(session, world, "a", sku, size=size)
+    login_as(client)
+    assert client.get(VALUES).json()["data"]["size"] == ["M", "L"]  # 덜 쓴 값부터 빠진다
+
+
+def test_option_values_need_login(client, world):
+    assert client.get(VALUES).status_code == 401

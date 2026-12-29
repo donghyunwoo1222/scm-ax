@@ -52,6 +52,7 @@
 | F2 공급업체 | GET /suppliers, POST /suppliers | 목록(비활성 제외·포함 선택), 등록(리드타임 0 이상 정수) | 둘 다 |
 | F2 | GET /suppliers/{id}, PATCH /suppliers/{id} | 상세, 수정·비활성 | 둘 다 |
 | F3 품목 | GET /products, POST /products | 목록(`default_supplier_id`로 기본 공급업체 필터, `sort`=`unit_cost`·`safety_stock`·`lead_time`, 앞에 `-`면 큰 순, 쪽 나누기 전 정렬·같은 값은 최신순, 그 밖 422, #456), 등록(기본 공급업체 필수, `sku`는 선택: 없거나 비우면 서버가 `P-0001` 형식으로 만든다, #467) | 둘 다 |
+| F3 | GET /products/option-values | 옵션 입력 제안: 우리 회사 활성 품목이 쓴 값을 `{color, size, spec, group_code}` 네 목록으로 한 번에(많이 쓴 순, 같으면 글자 순, 칸마다 최대 200개, 빈 값 제외). 파라미터 없음. 거르기는 화면이 한다(#271) | 둘 다 |
 | F3 | GET /products/{id}, PATCH /products/{id} | 상세, 수정·비활성. 등록·수정은 같은 그룹 코드 안 활성 품목끼리 색상·사이즈·규격(대소문자 무시) 조합이 같으면 409 `DUPLICATE_OPTION`(그룹 없음·비활성은 비교 안 함, 수정은 옵션·그룹·활성 칸을 바꿀 때만 검사) | 둘 다 |
 | F4 입출고 | POST /inventory-movements | 직접 입고, 출고(판매·폐기·기타), 재고 조정 등록. movement\_type으로 구분 | 둘 다 |
 | F4 | POST /inventory-movements/{id}/corrections | 잘못 넣은 이력 {id}를 정정(CORRECTION 등록) | 둘 다 |
