@@ -24,7 +24,10 @@ from app.models import (  # 표들
     Supplier,
 )
 from app.pagination import PageParams, paginate  # 목록 쪽 나누기
-from app.schemas.common import MAX_QUANTITY  # 환산 후에도 기존 재고 단위 상한 적용
+from app.schemas.common import (  # 환산 후에도 기존 재고 단위 상한 적용, 합계 금액 상한
+    MAX_QUANTITY,
+    MAX_TOTAL_WON,
+)
 from app.schemas.purchase_orders import (  # 요청·응답 모양
     CostOut,
     ItemIn,
@@ -258,6 +261,25 @@ def cost_of(o: PurchaseOrder, items: Sequence[PurchaseOrderItem], received: dict
                    total=total, missing=missing, received_goods_krw=received_goods, received_total=received_total)
 
 
+def order_items(company_id: int, db: Session, order_id: int) -> list[PurchaseOrderItem]:
+    return list(db.scalars(scoped(company_id, PurchaseOrderItem).where(PurchaseOrderItem.purchase_order_id == order_id)))
+
+
+def check_money_limits(o: PurchaseOrder, items: Sequence[PurchaseOrderItem]) -> None:
+    """합계 금액 상한 (#282 B4): 하나라도 MAX_TOTAL_WON 을 넘으면 422. 작성·수정·승인·추천 초안이 모두 이 함수를 거친다.
+
+    예) 원화 품목 합 8,188,362,958,855,447원 → 부가세를 더하면 정확히 상한이라 허용, 1원 더 크면 거절.
+    """
+    cost = cost_of(o, items, {})  # 원가 카드와 같은 계산 (입고 수량은 합계와 무관해 비워 둔다)
+    goods = cost.goods_krw or 0  # 환율이 빈 외화 초안은 품목 원화를 몰라 운송비 + 부대비용만 본다
+    totals = [("품목 원화 총액", goods), ("원가 총액", goods + (cost.freight or 0) + cost.extras_total)]
+    if o.currency == "KRW":  # 부가세는 원화 발주서에만 있다 (B1)
+        totals.append(("부가세 포함 총액", goods + po_money.vat_of(goods)))
+    for name, amount in totals:
+        if amount > MAX_TOTAL_WON:
+            raise money_invalid("items", f"{name}은 최대 {MAX_TOTAL_WON:,}원까지 가능합니다.")
+
+
 def next_po_number(company_id: int, db: Session) -> str:
     """발주번호 = PO-서울 오늘 날짜-그날 회사의 발주 순번 (예: PO-20261104-003). 호출한 쪽이 회사 행을 잠근 상태여야 순번이 안 겹친다."""
     prefix = f"PO-{seoul_today():%Y%m%d}-"  # 예) PO-20261104-
@@ -298,8 +320,10 @@ def create_order(company_id: int, db: Session, user_id: int, data: PurchaseOrder
     )
     db.add(order)
     db.flush()  # 발주서 id 받기 (확정은 아직)
-    db.add_all(PurchaseOrderItem(company_id=company_id, purchase_order_id=order.id, product_id=pid, **values)
-               for pid, values in lines.items())
+    items = [PurchaseOrderItem(company_id=company_id, purchase_order_id=order.id, product_id=pid, **values)
+             for pid, values in lines.items()]
+    check_money_limits(order, items)  # 합계 금액 상한 422 (#282 B4)
+    db.add_all(items)
     db.flush()
     return order
 
@@ -416,6 +440,7 @@ def update_order(company_id: int, db: Session, user_id: int, order_id: int, data
         setattr(order, field, value)
     log_change(db, company_id, order.id, user_id, changes)  # 같은 트랜잭션, 한 번의 INSERT. 같은 값인 칸은 행이 안 생긴다
     db.flush()
+    check_money_limits(order, order_items(company_id, db, order.id))  # 고친 뒤의 합계로 본다. 넘으면 422, 요청 전체가 취소된다 (#282 B4)
     return order
 
 
@@ -449,10 +474,11 @@ def change_status(company_id: int, db: Session, user_id: int, order_id: int, act
         raise AppError(409, "INVALID_STATUS", f"{STATUS_NAMES[order.status]} 상태의 발주서는 이 작업을 할 수 없습니다.", {"status": order.status})
     if action == "approve":
         check_active_for_approval(company_id, db, order)  # 비활성 업체·품목이 들어 있으면 409
-        items = list(db.scalars(scoped(company_id, PurchaseOrderItem).where(PurchaseOrderItem.purchase_order_id == order.id)))
+        items = order_items(company_id, db, order.id)
         goods = goods_krw_of(order.currency, order.exchange_rate, items)  # 승인 때 원화 금액을 고정한다 (#267, #282)
         if goods is None:
             raise money_invalid("exchange_rate", "외화 발주서는 환율을 입력해야 승인할 수 있습니다. 작성 화면에서 환율을 적어 주세요.")
+        check_money_limits(order, items)  # 상한이 생기기 전에 만든 초안도 여기서 막는다 (#282 B4)
         order.krw_goods_total = goods
         if order.currency != "KRW":  # 외화는 고정된 원화 금액을 이력에 남긴다 (원화는 줄 금액 합계와 같아 남기지 않는다)
             log_change(db, company_id, order.id, user_id, [("krw_goods_total", None, str(goods))])

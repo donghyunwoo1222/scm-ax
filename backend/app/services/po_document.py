@@ -22,7 +22,7 @@ from app.services.export import (  # 서울 시각 글자, 사용자 id → 이�
     user_names,
     xlsx_cell,
 )
-from app.services.po_money import CURRENCIES  # 통화별 소수 자릿수
+from app.services.po_money import CURRENCIES, vat_of  # 통화별 소수 자릿수, 부가세
 from app.services.po_states import ACTION_STATES  # 문서를 만들 수 있는 상태 (#260)
 from app.services.products import (  # 옵션 요약·품목 표기 (슬랙·챗봇과 같은 모양)
     option_text,
@@ -49,11 +49,6 @@ FONT_DIR = Path(__file__).resolve().parents[1] / "fonts"  # 한글 폰트(나눔
 def line_label(line: dict) -> str:
     """문서 한 줄의 품목 표기. 예) "기본 티셔츠 · 검정 / M (TS-BK-M)", 옵션이 없으면 "기본 티셔츠 (TS-BK-M)"."""
     return product_label(line["product_name"], line["product_sku"], line.get("options"))  # options 는 이미 합친 글자라 한 칸으로 넘긴다
-
-
-def vat_of(supply_total: int) -> int:
-    """부가세 = 공급가액 합계의 10%, 원 미만 버림 (줄별 세액 없음). 예) 1,005 → 100."""
-    return supply_total // 10
 
 
 def fx_fmt(value: str, currency: str) -> str:

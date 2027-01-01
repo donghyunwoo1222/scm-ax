@@ -29,9 +29,11 @@ from app.services.products import (
 from app.services.purchase_orders import (
     FOREIGN_SUPPLIER,  # 외화 공급업체 거절 코드 (#267)
     check_items,  # 요청 품목 검사: 같은 품목 두 줄 409, 다른 회사 404, 비활성 품목 409
+    check_money_limits,  # 합계 금액 상한 422 (#282 B4)
     inactive,  # 409 INACTIVE_REFERENCE 오류
     next_po_number,  # 발주번호 (회사 행을 잠근 뒤에 불러야 순번이 안 겹친다)
     order_item_values,  # 수동 발주와 같은 박스 환산·상한 검사
+    order_items,  # 발주서의 저장된 줄 전체
     received_quantities,  # 발주 줄별 누적 입고량 (입고 − 입고 정정)
 )
 from app.services.recommend import (  # 추천 계산 순수 함수와 결과 모양 (#38)
@@ -299,5 +301,6 @@ def create_drafts(company_id: int, db: Session, user_id: int, today: date, data:
             recommended_quantity=r.recommended_quantity, recommendation_reason=r.reason,  # 서버가 다시 계산한 추천 근거 (예: 160)
         ) for p, r, values in lines)
         db.flush()  # DB 에 보낸다 (같은 품목 두 줄이면 고유 제약이 마지막 방어)
+        check_money_limits(order, order_items(company_id, db, order.id))  # 기존 초안에 있던 줄까지 합쳐 본다 (#282 B4)
         out.append((order, created))
     return out
