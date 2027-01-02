@@ -94,9 +94,9 @@ def party_rows(doc: dict) -> tuple[list, list]:
 
 
 def total_html(doc: dict) -> str:
-    """합계금액 문장 (HTML). 원화는 기존 문장 그대로, 외화는 한글 금액 없이 통화 코드와 "(부가세 제외)"."""
+    """합계금액 문장 (HTML). 원화는 기존 문장 그대로, 외화는 한글 금액 없이 통화 코드만 (#282 B1)."""
     if doc["currency"] != "KRW":
-        return f"합계금액 : {po_document.money_text(doc, doc['total'], True)} (부가세 제외)"
+        return f"{po_document.FX_TOTAL_LABEL} : {po_document.money_text(doc, doc['total'], True)}"
     return f"합계금액 : 일금 {doc['total_korean']} 원정 (₩{doc['total']:,}, 부가세 포함)"
 
 
@@ -114,11 +114,10 @@ def fixed_html(doc: dict, link: str | None = None) -> str:
         f"<td style='{num}'>{po_document.money_text(doc, line['amount'])}</td><td style='{cell}'>{escape(line['note'])}</td></tr>"
         for line in doc["lines"]
     )
-    fx = doc["currency"] != "KRW"  # 외화: 부가세 줄·한글 금액 없이 "(부가세 제외)" 합계 한 줄
+    fx = doc["currency"] != "KRW"  # 외화: 금액 앞에 통화 코드를 붙인다
     totals = "".join(
-        f"<tr><th colspan='5' style='{cell};background:#eef5e4'>{label}</th><td colspan='2' style='{num}'>{po_document.money_text(doc, value, fx)}</td></tr>"
-        for label, value in ((("합계 (부가세 제외)", doc["total"]),) if fx else
-                             (("공급가액 합계", doc["supply_total"]), ("부가세 (10%)", doc["vat"]), ("합계", doc["total"])))
+        f"<tr><th colspan='5' style='{cell};background:#eef5e4'>{label}{f'<br>{note}' if note else ''}</th><td colspan='2' style='{num}'>{po_document.money_text(doc, value, fx)}</td></tr>"
+        for label, value, note in po_document.total_rows(doc)
     )
     cur = f" ({doc['currency']})" if fx else ""
     head = "".join(f"<th style='{cell};background:#eef5e4'>{h}</th>" for h in ("No.", "품목명 (SKU)", "단위", "수량", f"단가{cur}", f"공급가액{cur}", "비고"))
@@ -136,8 +135,9 @@ def fixed_html(doc: dict, link: str | None = None) -> str:
                if ap["company_name"] != doc["buyer"]["name"] else "")
     stamp = ("<span style='display:inline-block;color:#c62828;border:2px solid #c62828;border-radius:8px;"
              f"padding:4px 12px;font-weight:bold'>{escape(ap['company_name'])} (인)</span>")  # 그림이 아니라 글자 도장 (이미지 차단 대비)
+    closed = f"<p>{po_document.CLOSED_NOTICE}</p>" if doc["received_goods"] is not None else ""  # 지금은 마감한 발주서를 메일로 보내지 않지만, 같은 문서라 빠지지 않게 둔다
     return (
-        f"<table style='border-collapse:collapse;font-size:14px;width:100%'><tr>{parties}</tr></table>"
+        f"{closed}<table style='border-collapse:collapse;font-size:14px;width:100%'><tr>{parties}</tr></table>"
         f"<p><b>발주번호 {escape(doc['po_number'])}</b> · 발주일자 {doc['order_date']}<br>"
         f"{total_html(doc)}</p>"
         f"<table style='border-collapse:collapse;font-size:14px'><tr>{head}</tr>{rows}{totals}</table>"
@@ -159,8 +159,12 @@ def fixed_text(doc: dict, link: str | None = None) -> str:
         f"{won(line['unit_price'])} = {won(line['amount'])}{unit_mark} {line['note']}".rstrip()
         for line in doc["lines"]
     )
-    sums = (f"합계 {won(doc['total'])} (부가세 제외)" if fx
+    sums = (f"{po_document.FX_TOTAL_LABEL} {won(doc['total'])}\n{po_document.FX_TAX_NOTE}" if fx
             else f"공급가액 합계 {doc['supply_total']:,}원 / 부가세 {doc['vat']:,}원 / 합계 {doc['total']:,}원 (일금 {doc['total_korean']} 원정)")
+    closed = ""
+    if doc["received_goods"] is not None:
+        closed = f"{po_document.CLOSED_NOTICE}\n\n"
+        sums += f"\n{po_document.RECEIVED_LABEL} {won(doc['received_goods'])}{unit_mark}\n{po_document.SETTLE_NOTE}"
     base = ("납기일자", "납품장소", "지불조건", "기타")  # 기존 네 줄은 줄바꿈 접기 없이 (원화 출력 유지), 새 줄만 접는다
     conditions = "".join(f"{label}: {(value or '') if label in base else flat(value)}\n" for label, value in po_document.condition_rows(doc))
     ap = doc["approval"]
@@ -170,7 +174,7 @@ def fixed_text(doc: dict, link: str | None = None) -> str:
         for title, rows in zip(("수신처", "발주처"), party_rows(doc), strict=True)
     )
     return (
-        f"{parties}\n\n"
+        f"{closed}{parties}\n\n"
         f"발주번호 {doc['po_number']} · 발주일자 {doc['order_date']}\n\n{lines}\n\n"
         f"{sums}\n\n{conditions}\n"
         f"위와 같이 발주합니다.\n발주처: {flat(ap['company_name'])} (인)\n"

@@ -17,6 +17,7 @@ from app.services.po_money import (
     goods_krw_total,
     krw_of,
     parse_rate,
+    received_goods_fx,
     received_goods_krw,
     to_decimal,
 )
@@ -86,6 +87,14 @@ def test_received_krw_box_three_per_box():
     """KRW 1,000원짜리 3개입 박스, 4개 입고 → 4,000/3 = 1,333.33… → 1,333원."""
     assert received_goods_krw([(4, 1000, 3)], "KRW") == 1333
     assert floor(Fraction(4 * 1000, 3)) == 1333
+
+
+def test_received_fx_floors_once_in_currency_unit():
+    """1.00달러 3개입 박스에서 1개 입고 → 0.33달러. 두 줄이면 0.66(줄마다 버리면 0.66, 세 줄은 1.00 과 0.99 로 갈린다). 엔은 소수 없음."""
+    line = (1, "1.00", 3)
+    assert [str(received_goods_fx([line] * n, "USD")) for n in (0, 1, 2, 3)] == ["0.00", "0.33", "0.66", "1.00"]
+    assert str(received_goods_fx([(1, "100", 3)] * 2, "JPY")) == "66"
+    assert received_goods_fx([(1, 1000, 3)], "KRW") == received_goods_krw([(1, 1000, 3)], "KRW") == 333
 
 
 def test_received_krw_box_half_won():

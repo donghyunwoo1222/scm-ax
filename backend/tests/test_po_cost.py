@@ -280,16 +280,72 @@ def test_foreign_document_outputs(client, world, items, currency, rate, price, s
     xlsx = client.get(f"{URL}/{d['id']}/document.xlsx")
     assert xlsx.status_code == 200
     cells = [str(c.value) for row in load_workbook(BytesIO(xlsx.content)).active.iter_rows() for c in row if c.value is not None]
-    assert any(c.startswith("합계금액: ") and total in c and "(부가세 제외)" in c for c in cells)
+    assert any(c.startswith("발주 품목 합계 (세금 미포함): ") and total in c for c in cells)
+    note = "이 발주서에는 세금·관세가 포함되지 않습니다. 통관 등에서 별도 세금·관세가 발생할 수 있습니다."  # money-rules.md B1
+    assert cells.count(note) == 1 and doc["received_goods"] is None
     assert "부가세 (10%)" not in cells and "4) 기타" in cells and "5) 운송조건" in cells and "6) 특약" in cells
     mail = client.get(f"{URL}/{d['id']}/email").json()["data"]["fixed_html"]
-    assert "(부가세 제외)" in mail and total in mail and "부가세 (10%)" not in mail and "일금" not in mail
+    assert "발주 품목 합계 (세금 미포함)" in mail and mail.count(note) == 1 and total in mail and "부가세 (10%)" not in mail and "일금" not in mail
     text = po_mail.fixed_text(doc)
-    assert "(부가세 제외)" in text and "일금" not in text and "부가세 " not in text.replace("(부가세 제외)", "")
+    assert f"발주 품목 합계 (세금 미포함) {total}\n{note}\n" in text and "일금" not in text and "부가세 " not in text
     pdf = po_document.build_pdf(doc)
     assert pdf.startswith(b"%PDF")
     for secret in ("777771", "777,771", "555551", "통관비-내부", rate):  # 내부 전용 값은 어느 출력에도 없다
         assert all(secret not in x for x in (json.dumps(doc, ensure_ascii=False), chr(10).join(cells), mail, text)), secret
+
+
+CLOSED_TEXTS = ("잔량 마감 · 발주 금액은 주문 당시 수량 기준입니다. 마감 잔량은 추가 납품 대상에서 제외됩니다.",
+                "입고 품목 금액 (세금·운송비·부대비용 미포함)", "정산 금액은 공급업체 증빙을 확인해 주세요.")  # money-rules.md B5
+
+
+def document_of(client, order_id):
+    """(문서 응답, 엑셀 줄 목록)."""
+    doc = client.get(f"{URL}/{order_id}/document").json()["data"]
+    sheet = load_workbook(BytesIO(client.get(f"{URL}/{order_id}/document.xlsx").content)).active
+    return doc, [row for row in sheet.iter_rows(values_only=True)]
+
+
+def test_closed_krw_document_keeps_order_total_and_adds_received(client, world, items):
+    """1,000개 × 1,000원 중 600개 입고 후 마감 → 합계 1,100,000원 그대로, 입고 품목 금액 600,000원 (#282 B5)."""
+    login_as(client)
+    o = approve_and_order(client, create(client, world, krw(items["P1"], 1000, 1000))["id"])
+    o = receive(client, o, [600])
+    assert document_of(client, o["id"])[0]["received_goods"] is None  # 아직 받는 중이면 없음
+    assert client.post(f"{URL}/{o['id']}/close-remaining", json={"reason": "단종"}).status_code == 200
+    doc, rows = document_of(client, o["id"])
+    assert (doc["lines"][0]["quantity"], doc["supply_total"], doc["vat"], doc["total"]) == (1000, 1_000_000, 100_000, 1_100_000)
+    assert doc["received_goods"] == 600_000
+    assert rows[1][0] == CLOSED_TEXTS[0]  # 제목 바로 아래
+    at = next(i for i, row in enumerate(rows) if row[4] == CLOSED_TEXTS[1])
+    assert rows[at - 1][4:6] == ("합계", 1_100_000) and rows[at][5] == 600_000 and rows[at + 1][0] == CLOSED_TEXTS[2]
+    html, text = po_mail.fixed_html(doc), po_mail.fixed_text(doc)
+    assert all(t in html and t in text for t in CLOSED_TEXTS) and "입고 품목 금액 (세금·운송비·부대비용 미포함) 600,000원" in text
+
+
+def test_fully_received_krw_document_is_unchanged(client, world, items):
+    """원화를 모두 입고한 문서는 입고 전 문서와 상태 말고는 같고, 마감 문구가 없다."""
+    login_as(client)
+    o = approve_and_order(client, create(client, world, krw(items["P1"], 10, 1000))["id"])
+    before, before_rows = document_of(client, o["id"])
+    receive(client, o, [10])
+    after, after_rows = document_of(client, o["id"])
+    assert after == before | {"status": "RECEIVED"} and after_rows == before_rows
+    assert po_mail.fixed_html(after) == po_mail.fixed_html(before) and po_mail.fixed_text(after) == po_mail.fixed_text(before)
+    assert not any(t in str(after_rows) + po_mail.fixed_html(after) + po_mail.fixed_text(after) for t in CLOSED_TEXTS)
+
+
+@pytest.mark.parametrize("currency, rate, price, shown", [("USD", "1350", "1.00", "0.33"), ("JPY", "905.12", "100", "33")])
+def test_closed_foreign_document_floors_in_own_currency(client, world, items, monkeypatch, currency, rate, price, shown):
+    """3개입 박스 1개 중 낱개 1개 입고 → 1.00달러면 0.33달러, 100엔이면 33엔. 환율·원화는 쓰지도 보이지도 않는다."""
+    monkeypatch.setattr(po_document.settings, "fx_enabled", True)
+    login_as(client)
+    d = create(client, world, {"product_id": items["BOX"].id, "box_quantity": 1, "fx_price": price}, currency=currency, exchange_rate=rate)
+    o = receive(client, approve_and_order(client, d["id"]), [1])
+    assert client.post(f"{URL}/{o['id']}/close-remaining", json={"reason": "단종"}).status_code == 200
+    doc, rows = document_of(client, o["id"])
+    assert (doc["total"], doc["received_goods"]) == (price, shown)
+    assert next(row[5] for row in rows if row[4] == CLOSED_TEXTS[1]) == float(shown)
+    assert f"{CLOSED_TEXTS[1]} {currency} {shown}\n{CLOSED_TEXTS[2]}" in po_mail.fixed_text(doc)
 
 
 def test_krw_document_has_no_new_lines_without_values(client, world, items):
@@ -305,18 +361,18 @@ def test_krw_document_has_no_new_lines_without_values(client, world, items):
 # ----- 변경 이력·내보내기 -----
 
 def test_foreign_mail_total_sentence_never_says_byeoldo(client, world, items, monkeypatch):
-    """외화 메일의 합계 문장(HTML·글자 본문)은 "(부가세 제외)" 이고 "별도" 라는 말이 없다 (결정 15번). 표 줄의 단어와는 구분해 합계 문장만 본다."""
+    """외화 메일의 합계 문장(HTML·글자 본문)은 "(세금 미포함)" 이고 "별도" 라는 말이 없다 (결정 15번). 표 줄의 단어와는 구분해 합계 문장만 본다."""
     monkeypatch.setattr(po_document.settings, "fx_enabled", True)
     login_as(client)
     d = create(client, world, fx(items["P1"], 2, "12.5"), currency="USD", exchange_rate="1350")
     login_as(client, "admin@a.test")
     client.post(f"{URL}/{d['id']}/approve")
     html = client.get(f"{URL}/{d['id']}/email").json()["data"]["fixed_html"]
-    sentence = re.search(r"합계금액 :[^<]*", html).group(0)  # <p> 안의 합계금액 문장
+    sentence = re.search(r"발주 품목 합계 \(세금 미포함\) :[^<]*", html).group(0)  # <p> 안의 합계 문장
     doc = client.get(f"{URL}/{d['id']}/document").json()["data"]
-    text_total = next(line for line in po_mail.fixed_text(doc).splitlines() if line.startswith("합계 "))
+    text_total = next(line for line in po_mail.fixed_text(doc).splitlines() if line.startswith("발주 품목 합계 "))
     for sentence_text in (sentence, text_total):
-        assert "(부가세 제외)" in sentence_text and "별도" not in sentence_text, sentence_text
+        assert "(세금 미포함)" in sentence_text and "별도" not in sentence_text, sentence_text
 
 
 @pytest.fixture

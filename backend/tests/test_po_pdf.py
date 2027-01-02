@@ -21,7 +21,7 @@ def make_doc(count=1, buyer="한빛생활용품", company=None, approver="박관
         "buyer": {"name": buyer, "business_number": "1234567890", "representative": "홍길동", "phone": "031-000-1111",
                   "address": "경기도 성남시 1-2", "author_name": "이수진"},
         "currency": "KRW", "freight_terms": None, "special_terms": None,  # #267 PR3: 새 공개 칸 (값이 없으면 출력이 이전과 같다)
-        "lines": lines, "supply_total": supply, "vat": supply // 10, "total": supply + supply // 10, "total_korean": "만",
+        "lines": lines, "supply_total": supply, "vat": supply // 10, "total": supply + supply // 10, "total_korean": "만", "received_goods": None,
         "due_date": "2026-11-30", "delivery_address": "경기도 성남시 1-2", "payment_terms": "월말", "memo": "포장 주의",
         "approval": {"approver_name": approver, "approved_at": at, "company_name": name, "stamp": pd.stamp_of(name)},
     }
@@ -188,10 +188,10 @@ def fx_doc(count, currency="USD"):
 def test_foreign_pdf_text_and_layout(calls, currency):
     _, mine = render(fx_doc(14, currency), calls)
     texts = "\n".join(c[4] for c in mine)
-    assert "(부가세 제외)" in texts and "부가세 (10%)" not in texts and "일금" not in texts and "5) 운송조건 : FOB" in texts
+    assert "발주 품목 합계 (세금 미포함)" in texts and "통관 등에서 별도 세금·관세가" in texts and "부가세 (10%)" not in texts and "일금" not in texts and "5) 운송조건 : FOB" in texts
     assert f"{currency} 1,400" in texts
-    pdf, _ = render(fx_doc(14, currency), calls)
-    assert pdf.pages_count == 1  # 외화·조건 두 줄이 늘어도 품목 14줄은 한 쪽 (부가세 두 줄이 빠져 오히려 여유)
+    pdf, _ = render(fx_doc(12, currency), calls)
+    assert pdf.pages_count == 1  # 세금 안내문(#282 B1)이 두 줄로 접혀, 조건 여섯 줄이 다 있으면 12줄까지 한 쪽
 
 
 @pytest.mark.parametrize("count", range(1, 41))
@@ -199,6 +199,16 @@ def test_foreign_closing_block_never_splits(calls, count):
     _, mine = render(fx_doc(count), calls)
     pages = {pages_of(mine, key).pop() for key in ("1) 납기일자", "6) 특약", "위와 같이 발주합니다.", "승인 :")}
     assert len(pages) == 1, (count, pages)
+
+
+@pytest.mark.parametrize("make", [make_doc, fx_doc], ids=["KRW", "USD"])
+@pytest.mark.parametrize("count", range(1, 41))
+def test_closed_pdf_keeps_amount_with_its_note(calls, make, count):
+    """잔량 마감 (#282 B5): 마감 표시는 1쪽 위, 입고 금액 라벨과 정산 문구는 어느 품목 수에서도 같은 쪽. 0원이어도 적는다."""
+    pdf, mine = render(make(count) | {"received_goods": 0 if make is make_doc else "0.00"}, calls)
+    assert pages_of(mine, "잔량 마감 ·") == {1}
+    drawn = [c for c in mine if "입고 품목 금액 (세금" in c[4]][-1]  # 표는 높이를 잴 때도 부르므로 마지막 호출이 실제로 그린 것
+    assert "정산 금액은" in drawn[4] and drawn[3] + 2 * 7 <= pdf.page_break_trigger  # 두 줄(7mm씩)이 그 쪽 안에 들어간다
 
 
 LONG = {"delivery_address": "가" * 200, "payment_terms": "나" * 200, "memo": "다 " * 500, "special_terms": "라 " * 500,

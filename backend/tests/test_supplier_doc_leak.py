@@ -39,7 +39,7 @@ ALLOWED_KEYS = {
     "lines", "lines[].no", "lines[].product_name", "lines[].product_sku", "lines[].options", "lines[].unit", "lines[].quantity",
     "lines[].unit_price", "lines[].amount", "lines[].note",
     "currency", "freight_terms", "special_terms",
-    "supply_total", "vat", "total", "total_korean", "due_date", "delivery_address", "payment_terms", "memo",
+    "supply_total", "vat", "total", "total_korean", "received_goods", "due_date", "delivery_address", "payment_terms", "memo",
     "approval", "approval.approver_name", "approval.approved_at", "approval.company_name",
     "approval.stamp", "approval.stamp.lines", "approval.stamp.ratio",
 }
@@ -72,18 +72,19 @@ def item(item_id, name, boxed):
     }
 
 
-@pytest.fixture(params=["KRW", "USD"])
+@pytest.fixture(params=[("KRW", "ORDERED"), ("USD", "ORDERED"), ("KRW", "RECEIVED"), ("USD", "RECEIVED")], ids="-".join)  # RECEIVED + 마감 수량 = 잔량 마감한 문서 (#282 B5)
 def doc(monkeypatch, request):
     """내부 전용 칸마다 표식을 넣은 발주서로 build_document 를 돌린 결과."""
     monkeypatch.setattr(pd.settings, "fx_enabled", True)  # 외화(USD) 파라미터도 문서를 만든다 (끄면 409 가드)
+    currency, status = request.param
     company_id, order_id, user_id, supplier_id = (int(x) for x in INTERNAL_IDS[:4])
     now = datetime(2026, 11, 18, 0, 30, tzinfo=UTC)
     order = SimpleNamespace(
-        id=order_id, company_id=company_id, po_number="PO-20261118-009", status="ORDERED", created_at=now,
+        id=order_id, company_id=company_id, po_number="PO-20261118-009", status=status, created_at=now,
         supplier_id=supplier_id, created_by=user_id, approved_by=user_id, approved_at=now, approved_company_name=None,
         due_date=None, delivery_address=None, payment_terms="월말", memo=MEMO,
         emailed_at=now, emailed_to=EMAILED, emailed_by=user_id,
-        currency=request.param, freight_terms="FOB", special_terms=TERMS,  # 원화·외화 모두 시험 (#267 PR 3)
+        currency=currency, freight_terms="FOB", special_terms=TERMS,  # 원화·외화 모두 시험 (#267 PR 3)
         exchange_rate=RATE, krw_goods_total=KRW_GOODS, freight_amount=FREIGHT,
         extra_costs=[{"name": EXTRA_NAME, "amount": EXTRA_AMOUNT}],  # 내부 전용 원가 칸
     )
@@ -130,6 +131,12 @@ def test_document_keys_match_allowlist(doc):
         f"문서 칸이 바뀌었습니다 (새 칸 {sorted(extra)}, 빠진 칸 {sorted(missing)}). "
         "docs의 분류표도 같이 갱신하세요: docs/06-system-design/supplier-document-fields.md"
     )
+
+
+def test_closed_document_shows_only_received_total(doc):
+    """마감 문서에 더해지는 값은 입고 품목 금액 하나다(입고 0이어도 적는다). 마감 수량·사유는 SECRETS 로 감시한다."""
+    expected = None if doc["status"] == "ORDERED" else 0 if doc["currency"] == "KRW" else "0.00"
+    assert doc["received_goods"] == expected
 
 
 def test_internal_values_never_reach_supplier_outputs(doc, calls):  # noqa: F811

@@ -17,10 +17,11 @@ type Doc = {
   po_number: string; status: string; order_date: string;
   supplier: { name: string; contact_name: string | null; phone: string | null; email: string | null };
   buyer: { name: string; business_number: string | null; representative: string | null; phone: string | null; address: string | null; author_name: string };
-  // 외화 발주(currency != KRW)는 금액이 "1000.00" 같은 글자, vat·total_korean 은 null (부가세 제외 표기, #267)
+  // 외화 발주(currency != KRW)는 금액이 "1000.00" 같은 글자, vat·total_korean 은 null (세금 미포함 표기, #267·#282)
   currency: string;
   lines: { no: number; product_name: string; product_sku: string; options: string | null; unit: string; quantity: number; unit_price: number | string; amount: number | string; note: string }[];
   supply_total: number | string; vat: number | null; total: number | string; total_korean: string | null;
+  received_goods: number | string | null; // 잔량 마감한 문서의 입고 품목 금액 (0 일 수 있다). 마감이 아니면 null
   due_date: string | null; delivery_address: string | null; payment_terms: string | null; memo: string | null;
   freight_terms: string | null; special_terms: string | null; // 값이 있을 때만 발주 조건에 줄이 생긴다
   // 승인 기록 (#263). 승인자·시각은 승인 칸이 빈 발주서면 null. stamp 는 서버가 계산한 값을 그대로 그린다
@@ -31,6 +32,12 @@ const won = (n: number) => n.toLocaleString("ko-KR"); // 836000 → 836,000
 // 금액 글자: 원화는 숫자, 외화는 서버가 자릿수를 맞춰 준 글자라 소수점 앞에만 쉼표를 넣는다 ("1000.00" → "1,000.00"). 숫자로 바꾸지 않아 오차가 없다
 const money = (v: number | string) => { const [i, f] = String(v).split("."); return i.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (f ? `.${f}` : ""); };
 const bizNo = (n: string | null) => (n && n.length === 10 ? `${n.slice(0, 3)}-${n.slice(3, 5)}-${n.slice(5)}` : n ?? ""); // 1234567890 → 123-45-67890
+// 아래 문구는 서버 po_document.py(엑셀·PDF·메일)와 같은 글자다. 바꾸면 함께 고친다 (docs/06-system-design/money-rules.md 결정 B1·B5)
+const FX_TOTAL_LABEL = "발주 품목 합계 (세금 미포함)";
+const FX_TAX_NOTE = "이 발주서에는 세금·관세가 포함되지 않습니다. 통관 등에서 별도 세금·관세가 발생할 수 있습니다.";
+const CLOSED_NOTICE = "잔량 마감 · 발주 금액은 주문 당시 수량 기준입니다. 마감 잔량은 추가 납품 대상에서 제외됩니다.";
+const RECEIVED_LABEL = "입고 품목 금액 (세금·운송비·부대비용 미포함)";
+const SETTLE_NOTE = "정산 금액은 공급업체 증빙을 확인해 주세요.";
 const MIN_ROWS = 5; // 목업처럼 빈 줄을 채워 양식 모양을 유지한다
 
 function Document() {
@@ -74,6 +81,7 @@ function Document() {
       <div className="po-paper">
         <div className="po-scroll"><div className="po-sheet">
           <h2>발 주 서</h2>
+          {doc.received_goods !== null && <p className="c" style={{ margin: "0 0 12px" }}>{CLOSED_NOTICE}</p>}
           <table>
             <colgroup><col style={{ width: 72 }} /><col /><col style={{ width: 150 }} /><col style={{ width: 82 }} /><col /></colgroup>
             <tbody>
@@ -104,7 +112,7 @@ function Document() {
           </table>
 
           <div className="total-box">
-            {fx ? <>합계금액 : <b style={{ fontWeight: 500 }}>{doc.currency} {money(doc.total)}</b> (부가세 제외)</>
+            {fx ? <>{FX_TOTAL_LABEL} : <b style={{ fontWeight: 500 }}>{doc.currency} {money(doc.total)}</b></>
               : <>합계금액 : 일금 <b style={{ fontWeight: 500 }}>{doc.total_korean}</b> 원정 (₩{won(doc.total as number)}), 부가세 포함</>}
           </div>
 
@@ -124,12 +132,15 @@ function Document() {
               ))}
               {blanks.map((n) => <tr key={n}><td className="c">{n}</td><td /><td /><td /><td /><td /><td /></tr>)}
               {fx ? (
-                <tr><th colSpan={5}>합계 (부가세 제외)</th><td className="r" colSpan={2}><b style={{ fontWeight: 500 }}>{doc.currency} {money(doc.total)}</b></td></tr>
+                <tr><th colSpan={5} style={{ whiteSpace: "normal" }}>{FX_TOTAL_LABEL}<br />{FX_TAX_NOTE}</th><td className="r" colSpan={2}><b style={{ fontWeight: 500 }}>{doc.currency} {money(doc.total)}</b></td></tr>
               ) : (<>
                 <tr><th colSpan={5}>공급가액 합계</th><td className="r" colSpan={2}>{won(doc.supply_total as number)}</td></tr>
                 <tr><th colSpan={5}>부가세 (10%)</th><td className="r" colSpan={2}>{won(doc.vat as number)}</td></tr>
                 <tr><th colSpan={5}>합계</th><td className="r" colSpan={2}><b style={{ fontWeight: 500 }}>{won(doc.total as number)}</b></td></tr>
               </>)}
+              {doc.received_goods !== null && (
+                <tr><th colSpan={5} style={{ whiteSpace: "normal" }}>{RECEIVED_LABEL}<br />{SETTLE_NOTE}</th><td className="r" colSpan={2}>{fx && `${doc.currency} `}{money(doc.received_goods)}</td></tr>
+              )}
             </tbody>
           </table>
 
