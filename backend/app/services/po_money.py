@@ -157,13 +157,8 @@ def goods_krw_total(line_fx_amounts, currency: str, rate=None) -> int:
     return krw_of(line_fx_amounts, parse_rate(rate, currency), CURRENCIES[currency][0])
 
 
-def received_goods_krw(lines, currency: str, rate=None) -> int:
-    """입고 기준 품목 원화 합계. 줄 = (입고한 재고 단위 수, 가격, 그 가격이 몇 재고 단위당인지).
-
-    낱개 단가 줄은 per=1, 박스 단가 줄은 per=박스당 낱개 수. 줄 금액 = 입고 수 × 가격 ÷ per 를 분수로 정확히 구해
-    모두 더하고(외화면 × 환율 ÷ 기준 단위) 맨 끝에서 한 번만 버린다. 발주 시 총액(goods_krw_total)과 같은 규칙이다.
-    예) 1,000원 3개입 박스, 4개 입고 → 4 × 1,000 ÷ 3 = 1,333.33… → 1,333원.
-    """
+def _received_total(lines, currency: str) -> Fraction:
+    """입고 기준 품목 합계를 발주 통화로 버림 없이 더한 값. lines 의 모양은 received_goods_krw 와 같다."""
     if currency not in CURRENCIES:
         raise MoneyError(f"지원하지 않는 통화입니다: {currency!r}")
     total = Fraction(0)
@@ -175,6 +170,27 @@ def received_goods_krw(lines, currency: str, rate=None) -> int:
         total += (
             Fraction(qty) * Fraction(check_fx_price(price, currency)) / per
         )  # Fraction(Decimal) 은 정확
+    return total
+
+
+def received_goods_fx(lines, currency: str) -> Decimal:
+    """입고 기준 품목 외화 합계 (#282 B5). 모두 더한 뒤 통화의 최소 단위에서 한 번만 버린다. 환율은 쓰지 않는다.
+
+    예) 1.00달러 3개입 박스에서 1개 입고 → 0.333… → 0.33달러. 같은 줄이 둘이면 0.666… → 0.66달러.
+    """
+    total = _received_total(lines, currency)
+    digits = CURRENCIES[currency][1]  # USD 2자리, JPY 0자리
+    return Decimal(floor(total * 10**digits)).scaleb(-digits, CTX)
+
+
+def received_goods_krw(lines, currency: str, rate=None) -> int:
+    """입고 기준 품목 원화 합계. 줄 = (입고한 재고 단위 수, 가격, 그 가격이 몇 재고 단위당인지).
+
+    낱개 단가 줄은 per=1, 박스 단가 줄은 per=박스당 낱개 수. 줄 금액 = 입고 수 × 가격 ÷ per 를 분수로 정확히 구해
+    모두 더하고(외화면 × 환율 ÷ 기준 단위) 맨 끝에서 한 번만 버린다. 발주 시 총액(goods_krw_total)과 같은 규칙이다.
+    예) 1,000원 3개입 박스, 4개 입고 → 4 × 1,000 ÷ 3 = 1,333.33… → 1,333원.
+    """
+    total = _received_total(lines, currency)
     if currency == "KRW":
         if rate is not None:
             raise MoneyError("원화(KRW)는 환율을 받지 않습니다.")

@@ -22,7 +22,12 @@ from app.services.export import (  # 서울 시각 글자, 사용자 id → 이�
     user_names,
     xlsx_cell,
 )
-from app.services.po_money import CURRENCIES, vat_of  # 통화별 소수 자릿수, 부가세
+from app.services.po_money import (  # 통화별 소수 자릿수, 입고 기준 금액, 부가세
+    CURRENCIES,
+    received_goods_fx,
+    received_goods_krw,
+    vat_of,
+)
 from app.services.po_states import ACTION_STATES  # 문서를 만들 수 있는 상태 (#260)
 from app.services.products import (  # 옵션 요약·품목 표기 (슬랙·챗봇과 같은 모양)
     option_text,
@@ -43,6 +48,12 @@ PDF_MIN_ROWS = 5  # 품목 표 최소 줄 수 (화면 MIN_ROWS 와 같게)
 FREIGHT_LABELS = {  # 운송비 조건 코드 → 공급업체 문서에 쓰는 글자 (금액은 내부 전용이라 조건만 나간다)
     "INCLUDED": "단가에 포함", "BILLED": "운임 청구", "COLLECT": "착불", "EXW": "EXW", "FOB": "FOB", "CIF": "CIF", "DDP": "DDP",
 }
+# 아래 문구는 money-rules.md 의 결정 B1·B5 그대로다. 화면(document/page.tsx)에도 같은 글자가 있어 바꾸면 함께 고친다
+FX_TOTAL_LABEL = "발주 품목 합계 (세금 미포함)"
+FX_TAX_NOTE = "이 발주서에는 세금·관세가 포함되지 않습니다. 통관 등에서 별도 세금·관세가 발생할 수 있습니다."
+CLOSED_NOTICE = "잔량 마감 · 발주 금액은 주문 당시 수량 기준입니다. 마감 잔량은 추가 납품 대상에서 제외됩니다."
+RECEIVED_LABEL = "입고 품목 금액 (세금·운송비·부대비용 미포함)"
+SETTLE_NOTE = "정산 금액은 공급업체 증빙을 확인해 주세요."
 FONT_DIR = Path(__file__).resolve().parents[1] / "fonts"  # 한글 폰트(나눔고딕, OFL). 도커 이미지에 한글 폰트가 없어 저장소에 넣었다
 
 
@@ -61,6 +72,29 @@ def money_text(doc: dict, value, code: bool = False) -> str:
     if doc["currency"] == "KRW":
         return f"{value:,}"
     return f"{doc['currency']} {fx_fmt(value, doc['currency'])}" if code else fx_fmt(value, doc["currency"])
+
+
+def total_rows(doc: dict) -> list[tuple[str, int | str, str | None]]:
+    """품목 표 아래 합계 줄 (라벨, 금액, 라벨 아래 안내문). 엑셀·PDF·메일이 같은 목록을 쓴다. 입고 금액 줄은 잔량 마감한 문서에만 있다(0원이어도)."""
+    if doc["currency"] != "KRW":
+        rows = [(FX_TOTAL_LABEL, doc["total"], FX_TAX_NOTE)]
+    else:
+        rows = [("공급가액 합계", doc["supply_total"], None), ("부가세 (10%)", doc["vat"], None), ("합계", doc["total"], None)]
+    if doc["received_goods"] is not None:
+        rows.append((RECEIVED_LABEL, doc["received_goods"], SETTLE_NOTE))
+    return rows
+
+
+def received_goods_of(order, items: list[dict], fx_str) -> int | str | None:
+    """잔량 마감한 발주서의 입고 품목 금액 (#282 B5). 모두 입고했거나 아직 입고 중이면 None. 외화는 통화 자릿수 글자."""
+    if order.status != "RECEIVED" or not any(item["closed_quantity"] for item in items):
+        return None
+    lines = []  # (입고 재고 단위 수, 가격, 그 가격이 몇 재고 단위당인지)
+    for item in items:
+        prefix = "" if order.currency == "KRW" else "fx_"
+        price = item[f"{prefix}box_unit_price" if item["box_quantity"] is not None else f"{prefix}unit_price"]
+        lines.append((item["received_quantity"], price, item["units_per_box"] or 1))
+    return received_goods_krw(lines, "KRW") if order.currency == "KRW" else fx_str(received_goods_fx(lines, order.currency))
 
 
 def condition_rows(doc: dict) -> list[tuple[str, str | None]]:
@@ -143,7 +177,7 @@ def build_document(company_id: int, db: Session, order_id: int) -> dict:
     author = get_owned(company_id, db, User, order.created_by)  # 작성자 (같은 회사 사용자)
     stamp_name = order.approved_company_name or company.name  # 승인 시점 회사명. 승인 칸 없이 만든 발주서는 현재 회사명
     currency = order.currency
-    fx = currency != "KRW"  # 외화: 줄에는 외화만(환산 원화는 내부 전용), 부가세·한글 금액 없음 (#268 보류)
+    fx = currency != "KRW"  # 외화: 줄에는 외화만(환산 원화는 내부 전용), 부가세·한글 금액 없음 (#282 B1)
     digits = Decimal(1).scaleb(-CURRENCIES[currency][1])  # 통화 자릿수 (USD 0.01, JPY 1)
     fx_str = lambda v: str(Decimal(v).quantize(digits))  # 외화는 글자로 넘긴다 (JSON 이 float 로 바꿔 자릿수가 깨지지 않게)
     lines = []
@@ -179,6 +213,7 @@ def build_document(company_id: int, db: Session, order_id: int) -> dict:
         "lines": lines,
         "currency": currency,  # 공개: 통화 코드
         "supply_total": supply_total, "vat": vat, "total": total, "total_korean": total_korean,
+        "received_goods": received_goods_of(order, out["items"], fx_str),  # 공개: 잔량 마감한 문서의 입고 품목 금액, 아니면 null
         "due_date": order.due_date.isoformat() if order.due_date else None,
         "delivery_address": order.delivery_address or company.address,  # 비면 회사 주소
         "payment_terms": order.payment_terms,
@@ -204,6 +239,8 @@ def build_xlsx(doc: dict) -> bytes:
     txt = lambda value: xlsx_cell(ws, value)  # 사용자 입력 유래 글자 칸: "="로 시작하는 글자가 수식이 되지 않게 글자로 고정 (#280)
     ws.append(["발 주 서"])
     ws["A1"].font = Font(bold=True, size=16)
+    if doc["received_goods"] is not None:
+        ws.append([CLOSED_NOTICE])
     ws.append(["발주번호", doc["po_number"], "발주일자", doc["order_date"]])
     s, b = doc["supplier"], doc["buyer"]
     ws.append(["[수신처]"])
@@ -213,7 +250,7 @@ def build_xlsx(doc: dict) -> bytes:
     ws.append(["연락처", txt(b["phone"]), "주소", txt(b["address"]), "담당자(작성자)", txt(b["author_name"])])
     ws.append([])
     fx = doc["currency"] != "KRW"
-    ws.append([f"합계금액: {money_text(doc, doc['total'], True)} (부가세 제외)" if fx
+    ws.append([f"{FX_TOTAL_LABEL}: {money_text(doc, doc['total'], True)}" if fx
                else f"합계금액: 일금 {doc['total_korean']} 원정 (₩{doc['total']:,}, 부가세 포함)"])
     header_row = ws.max_row + 1
     cur = f" ({doc['currency']})" if fx else ""  # 외화 표는 열 머리에 통화를 적는다
@@ -221,15 +258,16 @@ def build_xlsx(doc: dict) -> bytes:
     for cell in ws[header_row]:
         cell.font = bold
         cell.alignment = Alignment(horizontal="center")
+    num = Decimal if fx else int  # 외화는 Decimal 로 넣어 숫자 칸이 되게 (float 오차 없음)
     for line in doc["lines"]:
-        num = Decimal if fx else int  # 외화는 Decimal 로 넣어 숫자 칸이 되게 (float 오차 없음)
         ws.append([line["no"], txt(line_label(line)), txt(line["unit"]), line["quantity"],
                    num(line["unit_price"]), num(line["amount"]), txt(line["note"])])
-    totals = ((("합계 (부가세 제외)", Decimal(doc["total"])),) if fx else
-              (("공급가액 합계", doc["supply_total"]), ("부가세 (10%)", doc["vat"]), ("합계", doc["total"])))
-    for label, value in totals:
-        ws.append([None, None, None, None, label, value])
+    for label, value, note in total_rows(doc):
+        ws.append([None, None, None, None, label, num(value)])
         ws.cell(ws.max_row, 5).font = bold
+        if note:
+            ws.cell(ws.max_row, 5).alignment = Alignment(horizontal="right")  # 긴 라벨이 금액 칸에 잘리지 않고 왼쪽 빈 칸으로 넘치게
+            ws.append([note])
     decimals = CURRENCIES[doc["currency"]][1] if fx else 0
     price_format = "#,##0" + (f".{'0' * decimals}" if decimals else "")
     for row in ws.iter_rows(min_row=header_row + 1, max_row=ws.max_row):  # 수량·단가·금액 칸은 천 단위 쉼표 (외화는 통화 자릿수)
@@ -293,6 +331,8 @@ def render_pdf(doc: dict, tall: bool | None = None) -> FPDF:
     pdf.set_font("Nanum", "B", 20)
     pdf.cell(0, 14, "발 주 서", align="C", new_x="LMARGIN", new_y="NEXT")  # 제목
     pdf.set_font("Nanum", "", 9.5)
+    if doc["received_goods"] is not None:
+        pdf.multi_cell(0, 7, CLOSED_NOTICE, align="C", new_x="LMARGIN", new_y="NEXT")
     head = FontFace(emphasis="BOLD", fill_color=(238, 245, 228))  # 머리 칸: 굵게 + 화면(.po-paper th)과 같은 옅은 초록 #eef5e4
     s, b = doc["supplier"], doc["buyer"]
     blank = lambda v: v or ""
@@ -341,7 +381,7 @@ def render_pdf(doc: dict, tall: bool | None = None) -> FPDF:
     pdf.ln(3)
     pdf.set_font("Nanum", "B", 11)
     fx = doc["currency"] != "KRW"
-    pdf.multi_cell(0, 9, f"합계금액 : {money_text(doc, doc['total'], True)} (부가세 제외)" if fx
+    pdf.multi_cell(0, 9, f"{FX_TOTAL_LABEL} : {money_text(doc, doc['total'], True)}" if fx
                    else f"합계금액 : 일금 {doc['total_korean']} 원정 (₩{doc['total']:,}), 부가세 포함", border=1, align="C",
                    new_x="LMARGIN", new_y="NEXT")
     pdf.ln(3)
@@ -363,11 +403,9 @@ def render_pdf(doc: dict, tall: bool | None = None) -> FPDF:
             row = t.row()
             for _ in aligns:
                 row.cell("")
-        totals = ((("합계 (부가세 제외)", doc["total"]),) if fx else
-                  (("공급가액 합계", doc["supply_total"]), ("부가세 (10%)", doc["vat"]), ("합계", doc["total"])))
-        for label, value in totals:
+        for label, value, note in total_rows(doc):
             row = t.row()
-            row.cell(label, colspan=5, style=head, align="C")
+            row.cell(f"{label}\n{note}" if note else label, colspan=5, style=head, align="C")
             row.cell(money_text(doc, value, fx), colspan=2, align="R")
 
     pdf.ln(3)
